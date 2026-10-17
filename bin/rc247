@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# rc247 — start and stop Claude Remote Control servers on demand.
+#
+# The launcher is a `claude rc` server in the rc247 folder. From your phone it
+# runs `rc247 up <project>` to start a dedicated server in any project folder.
+# Every server runs as a transient systemd user unit, so none of them depend on
+# a terminal or on the process that started them.
+
+set -euo pipefail
+
+RC247_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+PROJECTS_ROOT="${RC247_PROJECTS_ROOT:-$(dirname "$RC247_DIR")}"
+LAUNCHER_UNIT="rc247"
+UNIT_PREFIX="rc247-"
+
+usage() {
+  cat <<EOF
+Usage: rc247 <command> [args]
+
+  on                         Start the launcher (run this before you head out)
+  off                        Stop the launcher and every project server
+  up <project> [--mode M]    Start a remote-control server in <project>
+                             M: acceptEdits, auto, bypassPermissions, default, dontAsk, plan
+  down <project> | --all     Stop one project server, or all of them
+  ls                         List running servers
+  projects                   List project folders you can start
+  logs <project|launcher>    Show recent output from a server
+
+Projects root: $PROJECTS_ROOT
+EOF
+}
+
+die() { echo "rc247: $*" >&2; exit 1; }
+
+is_active() { systemctl --user is-active --quiet "$1.service"; }
+
+# Claude runs in a folder whose parent is trusted, but it ignores that folder's own
+# .claude/settings.json permission rules until the folder itself has been trusted.
+is_trusted() {
+  local config="$HOME/.claude.json"
+  [[ -f "$config" ]] || return 1
+  [[ "$(jq -r --arg p "$1" '.projects[$p].hasTrustDialogAccepted // false' "$config")" == "true" ]]
+}
+
+# The project settings an untrusted folder would have dropped: allow rules and extra directories.
+has_project_rules() {
+  local file
+  for file in "$1/.claude/settings.json" "$1/.claude/settings.local.json"; do
+    [[ -f "$file" ]] || continue
+    if jq -e '((.permissions.allow // []) + (.permissions.additionalDirectories // [])) | length > 0' \
+      "$file" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Launch `claude rc` in a directory as a transient user unit.
+start_server() {
+  local unit="$1" dir="$2" name="$3" mode="$4"
+  local claude_bin
+  claude_bin="$(command -v claude)" || die "claude is not on PATH"
+
+  if has_project_rules "$dir" && ! is_trusted "$dir"; then
+    echo "warning: $dir isn't trusted, so its .claude/ permission rules may be ignored." >&2
+    echo "         Set projects[\"$dir\"].hasTrustDialogAccepted to true in ~/.claude.json to fix this." >&2
+  fi
+
+  local args=(remote-control --name "$name")
+  [[ -n "$mode" ]] && args+=(--permission-mode "$mode")
+
+  systemd-run --user --quiet --collect \
+    --unit="$unit" \
+    --description="Claude Remote Control: $name" \
+    --working-directory="$dir" \
+    --setenv=PATH \
+    -p Restart=on-failure -p RestartSec=10 \
+    "$claude_bin" "${args[@]}" </dev/null
+
+  # Catch servers that exit right away, so they don't sit in a restart loop.
+  sleep 3
+  if ! is_active "$unit"; then
+    local logs
+    logs="$(journalctl --user -u "$unit.service" -n 5 --no-pager -o cat)"
+    stop_unit "$unit" 2>/dev/null || true
+    die "$name failed to start:"$'\n'"$logs"
+  fi
+}
+
+stop_unit() { systemctl --user stop "$1.service"; }
+
+project_dir() {
+  local project="$1"
+  [[ "$project" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die "invalid project name: $project"
+  local dir="$PROJECTS_ROOT/$project"
+  [[ -d "$dir" ]] || die "no such project: $project (see 'rc247 projects')"
+  echo "$dir"
+}
+
+running_projects() {
+  systemctl --user list-units --type=service --state=active --no-legend --plain "${UNIT_PREFIX}*.service" \
+    | awk '{print $1}' | sed -e "s/^${UNIT_PREFIX}//" -e 's/\.service$//'
+}
+
+cmd_on() {
+  if is_active "$LAUNCHER_UNIT"; then
+    echo "Launcher is already running."
+    return
+  fi
+  start_server "$LAUNCHER_UNIT" "$RC247_DIR" "launcher" ""
+  echo "Launcher started. Open 'launcher' in the Claude app to start project servers."
+}
+
+cmd_off() {
+  local projects
+  projects="$(running_projects)"
+  if [[ -n "$projects" ]]; then
+    while read -r project; do
+      stop_unit "$UNIT_PREFIX$project"
+      echo "Stopped $project."
+    done <<<"$projects"
+  fi
+  if is_active "$LAUNCHER_UNIT"; then
+    stop_unit "$LAUNCHER_UNIT"
+    echo "Launcher stopped."
+  elif [[ -z "$projects" ]]; then
+    echo "Nothing is running."
+  fi
+}
+
+cmd_up() {
+  local project="" mode=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --mode) [[ $# -ge 2 ]] || die "--mode needs a value"; mode="$2"; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z "$project" ]] || die "only one project at a time"; project="$1"; shift ;;
+    esac
+  done
+  [[ -n "$project" ]] || die "usage: rc247 up <project> [--mode <mode>]"
+  [[ "$project" != "rc247" ]] || die "rc247 is the launcher; use 'rc247 on'"
+  case "$mode" in
+    ""|acceptEdits|auto|bypassPermissions|default|manual|dontAsk|plan) ;;
+    *) die "invalid mode: $mode (acceptEdits, auto, bypassPermissions, default, dontAsk, plan)" ;;
+  esac
+
+  local dir
+  dir="$(project_dir "$project")"
+  if is_active "$UNIT_PREFIX$project"; then
+    echo "$project is already running."
+    return
+  fi
+  start_server "$UNIT_PREFIX$project" "$dir" "$project" "$mode"
+  echo "Started $project. It should appear in the Claude app in a few seconds."
+}
+
+cmd_down() {
+  [[ $# -eq 1 ]] || die "usage: rc247 down <project> | --all"
+  if [[ "$1" == "--all" ]]; then
+    local projects
+    projects="$(running_projects)"
+    [[ -n "$projects" ]] || { echo "No project servers running."; return; }
+    while read -r project; do
+      stop_unit "$UNIT_PREFIX$project"
+      echo "Stopped $project."
+    done <<<"$projects"
+    return
+  fi
+  if ! is_active "$UNIT_PREFIX$1"; then
+    echo "$1 isn't running."
+    return
+  fi
+  stop_unit "$UNIT_PREFIX$1"
+  echo "Stopped $1."
+}
+
+cmd_ls() {
+  if is_active "$LAUNCHER_UNIT"; then echo "launcher  (on)"; else echo "launcher  (off)"; fi
+  local projects
+  projects="$(running_projects)"
+  if [[ -z "$projects" ]]; then
+    echo "No project servers running."
+  else
+    echo "$projects"
+  fi
+}
+
+cmd_projects() {
+  find "$PROJECTS_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" -printf '%f\n' | sort
+}
+
+cmd_logs() {
+  [[ $# -eq 1 ]] || die "usage: rc247 logs <project|launcher>"
+  local unit="$UNIT_PREFIX$1"
+  [[ "$1" == "launcher" ]] && unit="$LAUNCHER_UNIT"
+  journalctl --user -u "$unit.service" -n 40 --no-pager -o cat
+}
+
+command="${1:-}"
+[[ $# -gt 0 ]] && shift
+case "$command" in
+  on) cmd_on ;;
+  off) cmd_off ;;
+  up) cmd_up "$@" ;;
+  down) cmd_down "$@" ;;
+  ls) cmd_ls ;;
+  projects) cmd_projects ;;
+  logs) cmd_logs "$@" ;;
+  -h|--help|help|"") usage ;;
+  *) die "unknown command: $command (try 'rc247 help')" ;;
+esac

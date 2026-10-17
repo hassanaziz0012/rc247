@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rc247 projects)",
+      "Bash(rc247 ls)",
+      "Bash(rc247 up *)",
+      "Bash(rc247 down *)",
+      "Bash(rc247 logs *)"
+    ]
+  }
+}
