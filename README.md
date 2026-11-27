@@ -38,3 +38,7 @@ settings are what pre-approve the launcher's `rc247` commands. The same goes for
 
 Projects are the folders next to this one (`~/Desktop/programming/*`). Set
 `RC247_PROJECTS_ROOT` to use a different folder.
+
+## Author
+
+Built by [Hassan Aziz](https://hassandev.me).
