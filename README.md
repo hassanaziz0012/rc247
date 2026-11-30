@@ -36,6 +36,11 @@ settings are what pre-approve the launcher's `rc247` commands. The same goes for
 `--mode` sets the permission mode for that server's sessions: `acceptEdits`, `auto`,
 `bypassPermissions`, `default`, `dontAsk` or `plan`.
 
+New launcher sessions start on Haiku 5.5 at medium effort. New project sessions start on Opus 5.5
+at high effort. To change these defaults, edit `LAUNCHER_MODEL`/`LAUNCHER_EFFORT` and
+`PROJECT_MODEL`/`PROJECT_EFFORT` at the top of `bin/rc247`. Inside a session you can still switch
+with `/model` or `/effort`.
+
 Projects are the folders next to this one (`~/Desktop/programming/*`). Set
 `RC247_PROJECTS_ROOT` to use a different folder.
 

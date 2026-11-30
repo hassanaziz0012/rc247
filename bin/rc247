@@ -14,6 +14,11 @@ LAUNCHER_UNIT="rc247"
 UNIT_PREFIX="rc247-"
 # Reserved project name that means your home folder.
 HOME_PROJECT="home"
+# Model and effort for new sessions. A session can still switch with /model or /effort.
+LAUNCHER_MODEL="claude-haiku-5-5"
+LAUNCHER_EFFORT="medium"
+PROJECT_MODEL="claude-opus-5-5"
+PROJECT_EFFORT="medium"
 
 usage() {
   cat <<EOF
@@ -60,7 +65,7 @@ has_project_rules() {
 
 # Launch `claude rc` in a directory as a transient user unit.
 start_server() {
-  local unit="$1" dir="$2" name="$3" mode="$4"
+  local unit="$1" dir="$2" name="$3" mode="$4" model="$5" effort="$6"
   local claude_bin
   claude_bin="$(command -v claude)" || die "claude is not on PATH"
 
@@ -77,6 +82,8 @@ start_server() {
     --description="Claude Remote Control: $name" \
     --working-directory="$dir" \
     --setenv=PATH \
+    --setenv=ANTHROPIC_MODEL="$model" \
+    --setenv=CLAUDE_CODE_EFFORT_LEVEL="$effort" \
     -p Restart=on-failure -p RestartSec=10 \
     "$claude_bin" "${args[@]}" </dev/null
 
@@ -114,7 +121,7 @@ cmd_on() {
     echo "Launcher is already running."
     return
   fi
-  start_server "$LAUNCHER_UNIT" "$RC247_DIR" "launcher" ""
+  start_server "$LAUNCHER_UNIT" "$RC247_DIR" "launcher" "" "$LAUNCHER_MODEL" "$LAUNCHER_EFFORT"
   echo "Launcher started. Open 'launcher' in the Claude app to start project servers."
 }
 
@@ -157,7 +164,7 @@ cmd_up() {
     echo "$project is already running."
     return
   fi
-  start_server "$UNIT_PREFIX$project" "$dir" "$project" "$mode"
+  start_server "$UNIT_PREFIX$project" "$dir" "$project" "$mode" "$PROJECT_MODEL" "$PROJECT_EFFORT"
   echo "Started $project. It should appear in the Claude app in a few seconds."
 }
 
