@@ -48,7 +48,7 @@ The unit waits for a network connection, then runs `rc247 on`. To turn it off:
 (the launcher included) uses `auto`.
 
 New launcher sessions start on Haiku 5.5 at medium effort. New project sessions start on Opus 5.5
-at high effort. To change these defaults, edit `LAUNCHER_MODEL`/`LAUNCHER_EFFORT` and
+at medium effort. To change these defaults, edit `LAUNCHER_MODEL`/`LAUNCHER_EFFORT` and
 `PROJECT_MODEL`/`PROJECT_EFFORT` at the top of `bin/rc247`. Inside a session you can still switch
 with `/model` or `/effort`.
 
