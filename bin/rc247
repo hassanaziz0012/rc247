@@ -14,6 +14,7 @@ LAUNCHER_UNIT="rc247"
 UNIT_PREFIX="rc247-"
 # Reserved project name that means your home folder.
 HOME_PROJECT="home"
+DEFAULT_MODE="auto"
 # Model and effort for new sessions. A session can still switch with /model or /effort.
 LAUNCHER_MODEL="claude-haiku-5-5"
 LAUNCHER_EFFORT="medium"
@@ -27,7 +28,7 @@ Usage: rc247 <command> [args]
   on                         Start the launcher (run this before you head out)
   off                        Stop the launcher and every project server
   up <project> [--mode M]    Start a remote-control server in <project>
-                             M: acceptEdits, auto, bypassPermissions, default, dontAsk, plan
+                             M: acceptEdits, auto (default), bypassPermissions, default, dontAsk, plan
   down <project> | --all     Stop one project server, or all of them
   ls                         List running servers
   projects                   List project folders you can start
@@ -65,7 +66,7 @@ has_project_rules() {
 
 # Launch `claude rc` in a directory as a transient user unit.
 start_server() {
-  local unit="$1" dir="$2" name="$3" mode="$4" model="$5" effort="$6"
+  local unit="$1" dir="$2" name="$3" mode="${4:-$DEFAULT_MODE}" model="$5" effort="$6"
   local claude_bin
   claude_bin="$(command -v claude)" || die "claude is not on PATH"
 
@@ -74,8 +75,9 @@ start_server() {
     echo "         Set projects[\"$dir\"].hasTrustDialogAccepted to true in ~/.claude.json to fix this." >&2
   fi
 
-  local args=(remote-control --name "$name")
-  [[ -n "$mode" ]] && args+=(--permission-mode "$mode")
+  # --chrome gives spawned sessions Claude in Chrome. remote-control leaves it off by default,
+  # and putting it here (not in the user MCP config) keeps local sessions free of a duplicate.
+  local args=(remote-control --name "$name" --permission-mode "$mode" --chrome)
 
   systemd-run --user --quiet --collect \
     --unit="$unit" \

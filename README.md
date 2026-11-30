@@ -34,7 +34,8 @@ settings are what pre-approve the launcher's `rc247` commands. The same goes for
 | `rc247 logs <project\|launcher>` | | Recent output from a server |
 
 `--mode` sets the permission mode for that server's sessions: `acceptEdits`, `auto`,
-`bypassPermissions`, `default`, `dontAsk` or `plan`.
+`bypassPermissions`, `default`, `dontAsk` or `plan`. Without it, every server rc247 starts
+(the launcher included) uses `auto`.
 
 New launcher sessions start on Haiku 5.5 at medium effort. New project sessions start on Opus 5.5
 at high effort. To change these defaults, edit `LAUNCHER_MODEL`/`LAUNCHER_EFFORT` and
