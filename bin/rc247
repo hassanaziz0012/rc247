@@ -12,6 +12,8 @@ RC247_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 PROJECTS_ROOT="${RC247_PROJECTS_ROOT:-$(dirname "$RC247_DIR")}"
 LAUNCHER_UNIT="rc247"
 UNIT_PREFIX="rc247-"
+# Reserved project name that means your home folder.
+HOME_PROJECT="home"
 
 usage() {
   cat <<EOF
@@ -27,6 +29,7 @@ Usage: rc247 <command> [args]
   logs <project|launcher>    Show recent output from a server
 
 Projects root: $PROJECTS_ROOT
+'$HOME_PROJECT' is your home folder ($HOME).
 EOF
 }
 
@@ -91,6 +94,10 @@ stop_unit() { systemctl --user stop "$1.service"; }
 
 project_dir() {
   local project="$1"
+  if [[ "$project" == "$HOME_PROJECT" ]]; then
+    echo "$HOME"
+    return
+  fi
   [[ "$project" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die "invalid project name: $project"
   local dir="$PROJECTS_ROOT/$project"
   [[ -d "$dir" ]] || die "no such project: $project (see 'rc247 projects')"
@@ -186,7 +193,8 @@ cmd_ls() {
 }
 
 cmd_projects() {
-  find "$PROJECTS_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" -printf '%f\n' | sort
+  echo "$HOME_PROJECT"
+  find "$PROJECTS_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" ! -name "$HOME_PROJECT" -printf '%f\n' | sort
 }
 
 cmd_logs() {

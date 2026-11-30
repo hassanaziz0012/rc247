@@ -39,6 +39,10 @@ settings are what pre-approve the launcher's `rc247` commands. The same goes for
 Projects are the folders next to this one (`~/Desktop/programming/*`). Set
 `RC247_PROJECTS_ROOT` to use a different folder.
 
+`home` is a reserved name for your home folder: `rc247 up home` starts a server in `~`. A folder
+called `home` in the projects root is hidden by it. Sessions there start with your whole home
+folder as their working directory, so be careful with `--mode bypassPermissions`.
+
 ## Author
 
 Built by [Hassan Aziz](https://hassandev.me).
