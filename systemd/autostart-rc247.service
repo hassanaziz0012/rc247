@@ -1,0 +1,23 @@
+# Runs `rc247 on` when the systemd user manager starts. With lingering enabled
+# (`loginctl enable-linger`), that happens at boot, before anyone logs in.
+#
+# Install: systemctl --user enable "$PWD/systemd/autostart-rc247.service"
+#
+# Named autostart-rc247 rather than rc247-* so rc247 never mistakes it for a project server.
+
+[Unit]
+Description=Start the rc247 launcher at boot
+
+[Service]
+Type=oneshot
+# Wait for a network connection, since `claude remote-control` exits without one.
+ExecStartPre=/usr/bin/nm-online -q -t 300
+# Every server rc247 starts inherits this PATH. The boot-time user manager has only a minimal
+# one, so run through an interactive login shell to load the same PATH (and nvm) as a terminal.
+ExecStart=/usr/bin/bash -lic 'exec rc247 on'
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=6min
+
+[Install]
+WantedBy=default.target

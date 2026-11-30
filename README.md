@@ -22,6 +22,16 @@ Claude ignores this folder's `.claude/settings.json` until the folder is trusted
 settings are what pre-approve the launcher's `rc247` commands. The same goes for each project:
 `rc247 up` warns you when a project's own permission rules will be ignored.
 
+### Start the launcher at boot
+
+```bash
+systemctl --user enable "$PWD/systemd/autostart-rc247.service"
+loginctl enable-linger "$USER"   # start user services at boot, not at login
+```
+
+The unit waits for a network connection, then runs `rc247 on`. To turn it off:
+`systemctl --user disable autostart-rc247.service`.
+
 ## Commands
 
 | At your PC | From the launcher session | |
