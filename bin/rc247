@@ -69,8 +69,9 @@ has_project_rules() {
 }
 
 # Launch `claude rc` in a directory as a transient user unit.
+# An optional 7th argument is an extra remote-control flag.
 start_server() {
-  local unit="$1" dir="$2" name="$3" mode="${4:-$DEFAULT_MODE}" model="$5" effort="$6"
+  local unit="$1" dir="$2" name="$3" mode="${4:-$DEFAULT_MODE}" model="$5" effort="$6" extra="${7:-}"
   local claude_bin
   claude_bin="$(command -v claude)" || die "claude is not on PATH"
 
@@ -82,6 +83,7 @@ start_server() {
   # --chrome gives spawned sessions Claude in Chrome. remote-control leaves it off by default,
   # and putting it here (not in the user MCP config) keeps local sessions free of a duplicate.
   local args=(remote-control --name "$name" --permission-mode "$mode" --chrome)
+  [[ -n "$extra" ]] && args+=("$extra")
 
   systemd-run --user --quiet --collect \
     --unit="$unit" \
@@ -175,7 +177,10 @@ cmd_up() {
     echo "$project is already running."
     return
   fi
-  start_server "$UNIT_PREFIX$project" "$dir" "$project" "$mode" "$PROJECT_MODEL" "$PROJECT_EFFORT"
+  # Skip the empty session remote-control pre-creates in the folder. The server still runs
+  # and accepts sessions on demand from the app.
+  start_server "$UNIT_PREFIX$project" "$dir" "$project" "$mode" "$PROJECT_MODEL" "$PROJECT_EFFORT" \
+    --no-create-session-in-dir
   echo "Started $project. It should appear in the Claude app in a few seconds."
 }
 
