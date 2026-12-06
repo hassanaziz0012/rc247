@@ -14,6 +14,10 @@ LAUNCHER_UNIT="rc247"
 UNIT_PREFIX="rc247-"
 # Reserved project name that means your home folder.
 HOME_PROJECT="home"
+# Projects that live outside the projects root: name -> folder.
+declare -A EXTRA_PROJECTS=(
+  [study]="$HOME/Documents/Study"
+)
 DEFAULT_MODE="auto"
 # Model and effort for new sessions. A session can still switch with /model or /effort.
 LAUNCHER_MODEL="claude-haiku-5-5"
@@ -108,6 +112,11 @@ project_dir() {
     return
   fi
   [[ "$project" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die "invalid project name: $project"
+  if [[ -n "${EXTRA_PROJECTS[$project]:-}" ]]; then
+    [[ -d "${EXTRA_PROJECTS[$project]}" ]] || die "folder missing for $project: ${EXTRA_PROJECTS[$project]}"
+    echo "${EXTRA_PROJECTS[$project]}"
+    return
+  fi
   local dir="$PROJECTS_ROOT/$project"
   [[ -d "$dir" ]] || die "no such project: $project (see 'rc247 projects')"
   echo "$dir"
@@ -203,6 +212,7 @@ cmd_ls() {
 
 cmd_projects() {
   echo "$HOME_PROJECT"
+  printf '%s\n' "${!EXTRA_PROJECTS[@]}"
   find "$PROJECTS_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" ! -name "$HOME_PROJECT" -printf '%f\n' | sort
 }
 

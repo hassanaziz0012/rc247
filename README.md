@@ -59,6 +59,9 @@ Projects are the folders next to this one (`~/Desktop/programming/*`). Set
 called `home` in the projects root is hidden by it. Sessions there start with your whole home
 folder as their working directory, so be careful with `--mode bypassPermissions`.
 
+Projects outside the projects root go in the `EXTRA_PROJECTS` map at the top of `bin/rc247`
+(name -> folder). `study` is set up this way and points at `~/Documents/Study`.
+
 ## Author
 
 Built by [Hassan Aziz](https://hassandev.me).
