@@ -18,6 +18,8 @@ HOME_PROJECT="home"
 declare -A EXTRA_PROJECTS=(
   [study]="$HOME/Documents/Study"
 )
+# Folders in the projects root that hold more projects. Their projects are started by plain name.
+PROJECT_GROUPS=(android)
 DEFAULT_MODE="auto"
 # Model and effort for new sessions. A session can still switch with /model or /effort.
 LAUNCHER_MODEL="claude-haiku-5-5"
@@ -119,7 +121,12 @@ project_dir() {
     echo "${EXTRA_PROJECTS[$project]}"
     return
   fi
-  local dir="$PROJECTS_ROOT/$project"
+  local dir="$PROJECTS_ROOT/$project" group
+  if [[ ! -d "$dir" ]]; then
+    for group in "${PROJECT_GROUPS[@]}"; do
+      [[ -d "$PROJECTS_ROOT/$group/$project" ]] && dir="$PROJECTS_ROOT/$group/$project" && break
+    done
+  fi
   [[ -d "$dir" ]] || die "no such project: $project (see 'rc247 projects')"
   echo "$dir"
 }
@@ -218,7 +225,13 @@ cmd_ls() {
 cmd_projects() {
   echo "$HOME_PROJECT"
   printf '%s\n' "${!EXTRA_PROJECTS[@]}"
-  find "$PROJECTS_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" ! -name "$HOME_PROJECT" -printf '%f\n' | sort
+  local group roots=("$PROJECTS_ROOT") skip=()
+  for group in "${PROJECT_GROUPS[@]}"; do
+    [[ -d "$PROJECTS_ROOT/$group" ]] || continue
+    roots+=("$PROJECTS_ROOT/$group")
+    skip+=(! -path "$PROJECTS_ROOT/$group")
+  done
+  find "${roots[@]}" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" ! -name "$HOME_PROJECT" "${skip[@]}" -printf '%f\n' | sort
 }
 
 cmd_logs() {

@@ -52,7 +52,8 @@ at medium effort. To change these defaults, edit `LAUNCHER_MODEL`/`LAUNCHER_EFFO
 `PROJECT_MODEL`/`PROJECT_EFFORT` at the top of `bin/rc247`. Inside a session you can still switch
 with `/model` or `/effort`.
 
-Projects are the folders next to this one (`~/Desktop/programming/*`). Set
+Projects are the folders next to this one (`~/Desktop/programming/*`), plus those inside a group
+folder such as `android/` (`PROJECT_GROUPS` in `bin/rc247`), started by plain name. Set
 `RC247_PROJECTS_ROOT` to use a different folder.
 
 `home` is a reserved name for your home folder: `rc247 up home` starts a server in `~`. A folder
