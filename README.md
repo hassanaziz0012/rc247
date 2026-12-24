@@ -5,7 +5,7 @@ Start Claude Remote Control servers in any project, from your phone.
 Before heading out, run `rc247 on`. That starts a **launcher**, a `claude rc` server in this
 folder. From the Claude app, open the `launcher` session and type `/up quartermaster` (or just
 "start quartermaster"). A dedicated server starts in that project and shows up in the app a few
-seconds later. Only the servers you ask for run.
+seconds later. Only the servers you ask for run, plus any always-on projects (see below).
 
 Every server is a transient systemd user unit, so it doesn't need a terminal. When you're done
 with remote work, `rc247 off` stops the launcher and every project server.
@@ -36,7 +36,7 @@ The unit waits for a network connection, then runs `rc247 on`. To turn it off:
 
 | At your PC | From the launcher session | |
 |---|---|---|
-| `rc247 on` / `rc247 off` | | Start the launcher / stop everything |
+| `rc247 on` / `rc247 off` | | Start the launcher and always-on projects / stop everything |
 | `rc247 up <project> [--mode M]` | `/up <project>` | Start a server in a project |
 | `rc247 down <project>` / `--all` | `/down <project>` | Stop one or all project servers |
 | `rc247 ls` | `/ls` | Show what's running |
@@ -62,6 +62,12 @@ folder as their working directory, so be careful with `--mode bypassPermissions`
 
 Projects outside the projects root go in the `EXTRA_PROJECTS` map at the top of `bin/rc247`
 (name -> folder). `study` is set up this way and points at `~/Documents/Study`.
+
+### Always-on projects
+
+Projects listed in `ALWAYS_ON` at the top of `bin/rc247` (currently `study`) start with
+`rc247 on`, so also at boot, and restart whenever they exit. `rc247 down <project>`,
+`rc247 down --all` and `rc247 off` still stop them, until the next `rc247 on` or boot.
 
 ## Author
 

@@ -18,6 +18,9 @@ HOME_PROJECT="home"
 declare -A EXTRA_PROJECTS=(
   [study]="$HOME/Documents/Study"
 )
+# Projects that `rc247 on` starts along with the launcher (so also at boot), and that restart
+# whenever they exit, not only after a crash.
+ALWAYS_ON=(study)
 # Folders in the projects root that hold more projects. Their projects are started by plain name.
 PROJECT_GROUPS=(android)
 DEFAULT_MODE="auto"
@@ -31,7 +34,7 @@ usage() {
   cat <<EOF
 Usage: rc247 <command> [args]
 
-  on                         Start the launcher (run this before you head out)
+  on                         Start the launcher and the always-on projects (${ALWAYS_ON[*]})
   off                        Stop the launcher and every project server
   up <project> [--mode M]    Start a remote-control server in <project>
                              M: acceptEdits, auto (default), bypassPermissions, default, dontAsk, plan
@@ -46,6 +49,14 @@ EOF
 }
 
 die() { echo "rc247: $*" >&2; exit 1; }
+
+is_always_on() {
+  local project
+  for project in "${ALWAYS_ON[@]}"; do
+    [[ "$UNIT_PREFIX$project" == "$1" ]] && return 0
+  done
+  return 1
+}
 
 is_active() { systemctl --user is-active --quiet "$1.service"; }
 
@@ -87,6 +98,9 @@ start_server() {
   local args=(remote-control --name "$name" --permission-mode "$mode" --chrome)
   [[ -n "$extra" ]] && args+=("$extra")
 
+  local restart="on-failure"
+  if is_always_on "$unit"; then restart="always"; fi
+
   systemd-run --user --quiet --collect \
     --unit="$unit" \
     --description="Claude Remote Control: $name" \
@@ -94,7 +108,7 @@ start_server() {
     --setenv=PATH \
     --setenv=ANTHROPIC_MODEL="$model" \
     --setenv=CLAUDE_CODE_EFFORT_LEVEL="$effort" \
-    -p Restart=on-failure -p RestartSec=10 \
+    -p Restart="$restart" -p RestartSec=10 \
     "$claude_bin" "${args[@]}" </dev/null
 
   # Catch servers that exit right away, so they don't sit in a restart loop.
@@ -139,10 +153,14 @@ running_projects() {
 cmd_on() {
   if is_active "$LAUNCHER_UNIT"; then
     echo "Launcher is already running."
-    return
+  else
+    start_server "$LAUNCHER_UNIT" "$RC247_DIR" "launcher" "" "$LAUNCHER_MODEL" "$LAUNCHER_EFFORT"
+    echo "Launcher started. Open 'launcher' in the Claude app to start project servers."
   fi
-  start_server "$LAUNCHER_UNIT" "$RC247_DIR" "launcher" "" "$LAUNCHER_MODEL" "$LAUNCHER_EFFORT"
-  echo "Launcher started. Open 'launcher' in the Claude app to start project servers."
+  local project
+  for project in "${ALWAYS_ON[@]}"; do
+    cmd_up "$project"
+  done
 }
 
 cmd_off() {

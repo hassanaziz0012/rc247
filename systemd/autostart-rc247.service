@@ -6,7 +6,7 @@
 # Named autostart-rc247 rather than rc247-* so rc247 never mistakes it for a project server.
 
 [Unit]
-Description=Start the rc247 launcher at boot
+Description=Start the rc247 launcher and always-on projects at boot
 
 [Service]
 Type=oneshot
