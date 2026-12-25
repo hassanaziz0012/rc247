@@ -27,9 +27,11 @@ ALWAYS_ON=(study)
 PROJECT_GROUPS=(android)
 DEFAULT_MODE="auto"
 # Model and effort for new sessions. A session can still switch with /model or /effort.
-LAUNCHER_MODEL="claude-haiku-5-5"
+# A plain family name means its newest model, as far as the installed Claude Code knows: see
+# update_claude.
+LAUNCHER_MODEL="haiku"
 LAUNCHER_EFFORT="medium"
-PROJECT_MODEL="claude-opus-5-5"
+PROJECT_MODEL="opus"
 PROJECT_EFFORT="medium"
 
 usage() {
@@ -92,6 +94,13 @@ has_project_rules() {
     fi
   done
   return 1
+}
+
+# Each Claude Code release fixes which model "opus" or "haiku" means, and the servers never update
+# it themselves. A failed or slow update must not keep the launcher from starting.
+update_claude() {
+  timeout 240 env -u DISABLE_AUTOUPDATER claude update </dev/null ||
+    echo "warning: couldn't update Claude Code, so the newest models may be missing." >&2
 }
 
 # Launch `claude rc` in a directory as a transient user unit.
@@ -237,6 +246,7 @@ cmd_on() {
   if is_active "$LAUNCHER_UNIT"; then
     echo "Launcher is already running."
   else
+    update_claude
     start_server "$LAUNCHER_UNIT" "$RC247_DIR" "launcher" "" "$LAUNCHER_MODEL" "$LAUNCHER_EFFORT"
     echo "Launcher started. Open 'launcher' in the Claude app to start project servers."
   fi

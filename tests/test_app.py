@@ -57,7 +57,7 @@ esac
 while [[ $# -gt 0 ]]; do [[ "$1" == -u ]] && u="$2"; shift; done
 cat "$FAKE_UNITS/$u/log"
 """,
-    "claude": "exit 0",
+    "claude": 'echo "$*" >>"$FAKE_UNITS/claude-calls"; exit "${FAKE_CLAUDE_EXIT:-0}"',
     "sleep": "exit 0",
 }
 
@@ -115,11 +115,23 @@ class AppTest(unittest.TestCase):
             with e:
                 return e.code, json.load(e)
 
+    def test_on_updates_claude_and_starts_even_if_that_fails(self):
+        (self.home / "Documents/Study").mkdir()
+        for code in ("0", "1"):
+            self.env["FAKE_CLAUDE_EXIT"] = code
+            out = self.cli("on")
+            self.assertEqual("couldn't update" in out.stderr, code == "1")
+            environment = (self.root / "units/rc247.service/Environment").read_text()
+            self.assertIn("ANTHROPIC_MODEL=haiku ", environment)
+            self.assertIn("ANTHROPIC_MODEL=opus ", self.unit("study", "Environment"))
+            self.cli("off")
+        self.assertEqual((self.root / "units/claude-calls").read_text(), "update\nupdate\n")
+
     def test_cli_by_name_keeps_defaults(self):
         self.cli("up", "alpha")
         command = self.unit("alpha", "command")
         self.assertIn("--permission-mode auto --chrome --no-create-session-in-dir", command)
-        self.assertIn("ANTHROPIC_MODEL=claude-opus-5-5 CLAUDE_CODE_EFFORT_LEVEL=medium", self.unit("alpha", "Environment"))
+        self.assertIn("ANTHROPIC_MODEL=opus CLAUDE_CODE_EFFORT_LEVEL=medium", self.unit("alpha", "Environment"))
         self.assertIn("alpha", self.cli("ls").stdout)
         self.cli("down", "alpha")
         self.assertIn("No project servers", self.cli("ls").stdout)
@@ -171,7 +183,7 @@ class AppTest(unittest.TestCase):
         # One-off options leave the remembered ones alone.
         self.call("/v1/start", {"path": notes, "custom": True, "restart": True})
         state = self.call("/v1/state")[1]
-        self.assertEqual(state["running"][0]["model"], "claude-opus-5-5")
+        self.assertEqual(state["running"][0]["model"], "opus")
         self.assertEqual(state["saved"], {notes: {"model": "sonnet"}})
         self.assertEqual(self.call("/v1/link", {"path": notes, "new": True})[1]["link"],
                          "https://claude.ai/code?environment=env_1")
