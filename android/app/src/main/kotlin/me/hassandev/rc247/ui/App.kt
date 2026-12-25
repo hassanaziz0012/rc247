@@ -28,6 +28,8 @@ fun App(model: MainViewModel) {
             scope.launch { snackbar.showSnackbar(it) }
         }
     }
+    // A message about one computer, or a failed pairing, is out of date once another one is showing.
+    LaunchedEffect(state.computer) { snackbar.currentSnackbarData?.dismiss() }
 
     Rc247Theme {
         val host = @Composable { SnackbarHost(snackbar) }

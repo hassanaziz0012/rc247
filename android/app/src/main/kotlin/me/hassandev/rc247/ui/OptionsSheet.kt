@@ -116,7 +116,10 @@ fun OptionsSheet(path: String, state: UiState, remote: RemoteState, model: MainV
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Choices("Model", remote.models, options.model, remote.defaults.model, ::modelLabel) {
+            // "opus" means the newest Opus, which can differ from a default pinned to one version.
+            val defaultFamily = remote.defaults.model?.removePrefix("claude-")?.substringBefore('-')
+            val label = { it: String -> if (it == defaultFamily && it != remote.defaults.model) "Newest ${modelLabel(it)}" else modelLabel(it) }
+            Choices("Model", remote.models, options.model, remote.defaults.model, label) {
                 options = options.copy(model = it)
             }
             Choices("Thinking effort", remote.efforts, options.effort, remote.defaults.effort, ::effortLabel) {
@@ -157,7 +160,7 @@ fun OptionsSheet(path: String, state: UiState, remote: RemoteState, model: MainV
     }
 }
 
-/** One option's chips. The default comes first and is stored as null, so it follows rc247's default. */
+/** One option's chips. The default is marked, and stored as null, so it follows rc247's default. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Choices(
@@ -171,13 +174,16 @@ private fun Choices(
     Column {
         Text(title, style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = selected == null,
-                onClick = { onSelect(null) },
-                label = { Text(default?.let { "${label(it)} (default)" } ?: "Default") },
-            )
-            values.filter { it != default }.forEach { value ->
-                FilterChip(selected = selected == value, onClick = { onSelect(value) }, label = { Text(label(value)) })
+            (if (default in values) values else listOf(default) + values).forEach { value ->
+                val isDefault = value == default
+                FilterChip(
+                    selected = selected == value || (isDefault && selected == null),
+                    onClick = { onSelect(value.takeUnless { isDefault }) },
+                    label = {
+                        val name = value?.let(label)
+                        Text(if (isDefault) "${name ?: "rc247's"} (default)" else name.orEmpty())
+                    },
+                )
             }
         }
     }

@@ -56,11 +56,10 @@ fun HomeScreen(state: UiState, model: MainViewModel, snackbar: @Composable () ->
         snackbarHost = snackbar,
         floatingActionButton = {
             if (remote != null && state.failure == null) {
-                ExtendedFloatingActionButton(
-                    text = { Text("Other folder") },
-                    icon = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-                    onClick = { model.browse(remote.home) },
-                )
+                ExtendedFloatingActionButton(onClick = { model.browse(remote.home) }) {
+                    Icon(painterResource(R.drawable.ic_folder), contentDescription = null)
+                    Text("Other folder", Modifier.padding(start = 12.dp))
+                }
             }
         },
     ) { padding ->
