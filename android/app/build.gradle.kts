@@ -13,7 +13,7 @@ val keystore = Properties().apply {
 }
 
 // Raise this for each release, then run android/release.sh. `-PappVersion=` and `-PupdateUrl=` are for tests.
-val appVersion = providers.gradleProperty("appVersion").getOrElse("1.1.0")
+val appVersion = providers.gradleProperty("appVersion").getOrElse("1.2.0")
 
 android {
     namespace = "me.hassandev.rc247"
@@ -53,6 +53,10 @@ android {
         compose = true
         buildConfig = true
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -66,4 +70,10 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    // scripts/screenshots.sh
+    testImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.work:work-testing:2.12.0")
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.82.0")
 }

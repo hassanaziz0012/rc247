@@ -6,7 +6,20 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -16,11 +29,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.hassandev.rc247.MainViewModel
+import me.hassandev.rc247.R
 import me.hassandev.rc247.Updater
 
 @Composable
@@ -59,20 +78,37 @@ fun App(model: MainViewModel, updater: Updater) {
     Rc247Theme {
         val host = @Composable { SnackbarHost(snackbar) }
         val remote = state.remote
-        when {
-            state.computer == null || state.pairing -> {
-                BackHandler(enabled = state.pairing) { model.showPairing(false) }
-                PairScreen(model, canGoBack = state.pairing, snackbar = host)
+        val screen = when {
+            state.computer == null || state.pairing -> Screen.Pair
+            state.settings -> Screen.Settings
+            state.browsing && remote != null -> Screen.Browse
+            else -> Screen.Home
+        }
+        BackHandler(enabled = state.pairing || (screen != Screen.Pair && screen != Screen.Home)) {
+            when (screen) {
+                Screen.Settings -> model.showSettings(false)
+                Screen.Browse -> model.browseUp()
+                else -> model.showPairing(false)
             }
-            state.settings -> {
-                BackHandler { model.showSettings(false) }
-                SettingsScreen(updater, update, onBack = { model.showSettings(false) }, snackbar = host)
+        }
+        val slide = MaterialTheme.motionScheme.slowSpatialSpec<IntOffset>()
+        val fade = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
+        AnimatedContent(
+            screen,
+            // Home is on the left of everything else.
+            transitionSpec = {
+                val direction = if (targetState == Screen.Home) -1 else 1
+                (slideInHorizontally(slide) { direction * it / 4 } + fadeIn(fade)) togetherWith
+                    (slideOutHorizontally(slide) { -direction * it / 4 } + fadeOut(fade)) using null
+            },
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+        ) {
+            when (it) {
+                Screen.Pair -> PairScreen(model, canGoBack = state.pairing, snackbar = host)
+                Screen.Settings -> SettingsScreen(updater, update, onBack = { model.showSettings(false) }, snackbar = host)
+                Screen.Browse -> if (remote != null) BrowseScreen(state, remote, model, host)
+                Screen.Home -> HomeScreen(state, model, updater, update, host)
             }
-            state.browsing && remote != null -> {
-                BackHandler { model.browseUp() }
-                BrowseScreen(state, remote, model, host)
-            }
-            else -> HomeScreen(state, model, updater, update, host)
         }
 
         val sheetPath = state.sheetPath
@@ -81,6 +117,7 @@ fun App(model: MainViewModel, updater: Updater) {
         state.trustRequest?.let { request ->
             AlertDialog(
                 onDismissRequest = model::dismissTrust,
+                icon = { Icon(painterResource(R.drawable.ic_shield), contentDescription = null, Modifier.size(32.dp)) },
                 title = { Text("Trust this folder?") },
                 text = {
                     Text(
@@ -90,21 +127,36 @@ fun App(model: MainViewModel, updater: Updater) {
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = { model.start(request.copy(trust = true)) }) { Text("Trust and start") }
+                    Button(onClick = { model.start(request.copy(trust = true)) }, shapes = ButtonDefaults.shapes()) {
+                        Text("Trust and start")
+                    }
                 },
-                dismissButton = { TextButton(onClick = model::dismissTrust) { Text("Cancel") } },
+                dismissButton = {
+                    TextButton(onClick = model::dismissTrust, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                },
             )
         }
         state.stopRequest?.let { path ->
+            val name = remote?.nameOf(path) ?: path
             AlertDialog(
                 onDismissRequest = { model.askStop(null) },
-                title = { Text("Stop ${remote?.nameOf(path) ?: path}?") },
+                icon = { ProjectMark(name, 64.dp, running = true, onLime = false) },
+                title = { Text("Stop $name?", textAlign = TextAlign.Center) },
                 text = { Text("This ends the sessions running in this folder. You can start it again any time.") },
                 confirmButton = {
-                    TextButton(onClick = { model.stop(path) }, enabled = state.busyPath == null) { Text("Stop") }
+                    Button(
+                        onClick = { model.stop(path) },
+                        shapes = ButtonDefaults.shapes(),
+                        enabled = state.busyPath == null,
+                        colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError),
+                    ) { Text("Stop") }
                 },
-                dismissButton = { TextButton(onClick = { model.askStop(null) }) { Text("Cancel") } },
+                dismissButton = {
+                    TextButton(onClick = { model.askStop(null) }, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                },
             )
         }
     }
 }
+
+private enum class Screen { Pair, Settings, Browse, Home }
