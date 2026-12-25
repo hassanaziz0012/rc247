@@ -36,7 +36,8 @@ The unit waits for a network connection, then runs `rc247 on`. To turn it off:
 
 An Android app that starts a session in one tap and opens it in the Claude app. It has your
 projects, the folders you used recently, and a browser for everything else in your home folder.
-Long press a folder to pick its permissions, model and thinking effort, once or for every tap.
+Long press a folder to pick its permissions, model and thinking effort, once or for every tap. Running
+folders are at the top, each with a **Stop** button.
 
 It reaches each computer over [Tailscale](https://tailscale.com), so it works away from home and
 nothing is open to the internet. On each computer you want to control:
@@ -56,6 +57,21 @@ The code holds a token that can start sessions on your computer, so keep it priv
 and your firewall filters Tailscale traffic, allow that port on the `tailscale0` interface.
 
 Starting in a folder that Claude hasn't been used in asks whether to trust it first.
+
+### Updates
+
+The app updates itself from this repo's [releases](https://github.com/hassanaziz0012/rc247/releases). It
+checks about once an hour and installs while it's closed; if it's open, it shows an **Update** button
+instead. **Settings > Check for updates** does it right away. The first time, Android asks you to allow
+rc247 to install apps. Before Android 12, every update needs a tap.
+
+To publish one, raise the version in `android/app/build.gradle.kts`, merge it, and on `master` run:
+
+```bash
+android/release.sh "What changed"
+```
+
+It needs the release key (see below), because phones only accept updates signed with the same one.
 
 ### Build the app
 
@@ -115,6 +131,8 @@ Projects listed in `ALWAYS_ON` at the top of `bin/rc247` (currently `study`) sta
 python3 -m unittest discover tests        # rc247 and the agent, against stand-ins for systemd and claude
 cd android && ./gradlew testDebugUnitTest # the app
 ```
+
+Pull requests also run the app on an emulator (`tests/emulator.py`), including a real self-update.
 
 ## Author
 

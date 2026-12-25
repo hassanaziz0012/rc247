@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Drives the real app on an Android emulator. GitHub Actions runs it (.github/workflows/tests.yml).
+
+    python3 tests/emulator.py OLD.apk NEW.apk SCREENSHOT_FOLDER
+
+The computer is the real agent with test_app.py's stand-ins, and GitHub is a small local server.
+Both APKs need the same key, and `-PupdateUrl=http://100.64.0.1:18000/latest`. The machine needs the
+address 100.64.0.1, because the app only pairs with Tailscale addresses.
+"""
+
+import functools
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from test_app import AppTest
+
+APP = "me.hassandev.rc247"
+HOST = "100.64.0.1"
+OLD, NEW, SHOTS = (Path(a).resolve() for a in sys.argv[1:4])
+
+
+def adb(*args):
+    return subprocess.run(["adb", *map(str, args)], check=True, capture_output=True, text=True, timeout=120).stdout
+
+
+def wait(what, check, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        found = check()
+        if found:
+            return found
+        time.sleep(1)
+    shot("failed")
+    raise AssertionError(f"timed out waiting for {what}. On screen: {[label for label, _ in screen()]}")
+
+
+def screen():
+    """(text or description, bounds) of everything on screen."""
+    try:
+        adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+        root = ET.fromstring(adb("exec-out", "cat", "/sdcard/ui.xml"))
+    except (subprocess.CalledProcessError, ET.ParseError):
+        return []  # the screen was still moving
+    nodes = []
+    for node in root.iter("node"):
+        bounds = tuple(map(int, re.findall(r"-?\d+", node.get("bounds"))))
+        nodes += [(node.get(key), bounds) for key in ("text", "content-desc") if node.get(key)]
+    return nodes
+
+
+def find(label, seconds=30, last=False):
+    def look():
+        matches = [bounds for text, bounds in screen() if re.fullmatch(label, text)]
+        return matches and matches[-1 if last else 0]
+    return wait(repr(label), look, seconds)
+
+
+def tap(label, **options):
+    left, top, right, bottom = find(label, **options)
+    adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
+
+
+def shot(name):
+    png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout
+    (SHOTS / f"{name}.png").write_bytes(png)
+
+
+def version():
+    return re.search(r"versionName=(\S+)", adb("shell", "dumpsys", "package", APP)).group(1)
+
+
+def launch():
+    adb("shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity")
+
+
+class GitHub(SimpleHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+
+def publish(folder, tag):
+    release = {"tag_name": tag, "assets": [{
+        "name": "rc247.apk", "browser_download_url": f"http://{HOST}:18000/rc247.apk",
+        "size": NEW.stat().st_size, "digest": None}]}
+    (folder / "latest").write_text(json.dumps(release))
+
+
+def install_old(pairing):
+    subprocess.run(["adb", "uninstall", APP], capture_output=True)
+    adb("install", OLD)
+    adb("shell", "appops", "set", APP, "REQUEST_INSTALL_PACKAGES", "allow")
+    launch()
+    tap("Or paste the code")
+    adb("shell", "input", "text", f"'{pairing}'")
+    tap("Pair")
+    find("alpha")
+
+
+def main():
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    computer = AppTest()
+    computer.setUp()
+    computer.env["RC247_APP_BIND"] = HOST
+    for name in ("blog", "cold-outreach", "focus-tasks", "landing-page", "quartermaster", "claude-cloud-agents", "stronger"):
+        (computer.projects / name).mkdir()
+    github = Path(tempfile.mkdtemp())
+    shutil.copy(NEW, github / "rc247.apk")
+    server = ThreadingHTTPServer((HOST, 18000), functools.partial(GitHub, directory=str(github)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        computer.start_agent()
+        pairing = "rc247://pair?" + urllib.parse.urlencode(
+            {"name": "desk", "host": HOST, "port": 17247, "token": computer.token})
+        publish(github, "v0.0.1")
+        install_old(pairing)
+        old = version()
+
+        names = {text: bounds for text, bounds in screen()}
+        row = [n for n in ("alpha", "beta", "blog", "cold-outreach") if n in names and names[n][1] == names["alpha"][1]]
+        assert len(row) == 3, f"expected three folders in the first row, got {row}"
+        shot("home")
+
+        # Starting opens the session elsewhere, so come back for the Stop button.
+        tap("alpha")
+        wait("alpha to start", lambda: "alpha" in computer.cli("ls").stdout)
+        time.sleep(5)
+        launch()
+        find("Stop alpha")
+        shot("running")
+        tap("Stop alpha")
+        find("Stop alpha\\?")
+        shot("stop")
+        tap("Stop", last=True)
+        wait("alpha to stop", lambda: "No project servers" in computer.cli("ls").stdout)
+        find("Stopped alpha")
+
+        tap("Settings")
+        tap("Check for updates")
+        find(f"Version {old} is the newest")
+        shot("settings")
+        publish(github, "v9.0.0")
+        tap("Check for updates")
+        wait("the update from Settings", lambda: version() != old, 90)
+        print("Updated from Settings", flush=True)
+
+        # Automatic: the open app only offers it, then installs it after being left.
+        install_old(pairing)
+        find("Version 9.0.0 is available")
+        shot("available")
+        assert version() == old, "updated while the app was open"
+        adb("shell", "input", "keyevent", "KEYCODE_HOME")
+        wait("the automatic update", lambda: version() != old, 300)
+        print("Updated by itself", flush=True)
+        launch()
+        find("alpha")  # still paired
+        shot("updated")
+    finally:
+        computer.doCleanups()
+
+
+if __name__ == "__main__":
+    main()

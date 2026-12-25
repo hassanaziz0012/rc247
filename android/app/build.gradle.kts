@@ -12,7 +12,7 @@ val keystore = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
-// Raise this for each release, then run android/release.sh. `-PappVersion=` overrides it for tests.
+// Raise this for each release, then run android/release.sh. `-PappVersion=` and `-PupdateUrl=` are for tests.
 val appVersion = providers.gradleProperty("appVersion").getOrElse("1.1.0")
 
 android {
@@ -27,6 +27,9 @@ android {
         targetSdk = 36
         versionCode = appVersion.split(".").fold(0) { code, part -> code * 100 + part.toInt() } // 1.2.3 is 10203
         versionName = appVersion
+        val updateUrl = providers.gradleProperty("updateUrl")
+            .getOrElse("https://api.github.com/repos/hassanaziz0012/rc247/releases/latest")
+        buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
     }
 
     signingConfigs {

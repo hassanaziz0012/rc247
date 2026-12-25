@@ -13,7 +13,6 @@ fun parseRelease(json: JSONObject): Release? {
     val apk = List(assets.length()) { assets.getJSONObject(it) }
         .find { it.getString("name").endsWith(".apk") } ?: return null
     val url = apk.getString("browser_download_url")
-    if (!url.startsWith("https://")) return null
     val digest = if (apk.isNull("digest")) null else apk.getString("digest")
     return Release(
         version, url, apk.getLong("size"),

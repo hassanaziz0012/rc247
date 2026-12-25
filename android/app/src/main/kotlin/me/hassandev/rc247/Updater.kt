@@ -153,7 +153,7 @@ class Updater private constructor(private val context: Context) {
     }
 
     private suspend fun latest(): Release? = withContext(Dispatchers.IO) {
-        val connection = open("https://api.github.com/repos/$REPO/releases/latest")
+        val connection = open(BuildConfig.UPDATE_URL)
         try {
             connection.setRequestProperty("Accept", "application/vnd.github+json")
             when (val code = connect(connection)) {
@@ -270,7 +270,6 @@ class Updater private constructor(private val context: Context) {
     }
 
     companion object {
-        private const val REPO = "hassanaziz0012/rc247"
         private const val PERIODIC = "updates"
         private const val SOON = "update-soon"
         private const val VERSION = "version"
