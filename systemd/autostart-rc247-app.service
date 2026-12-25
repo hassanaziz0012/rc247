@@ -1,0 +1,15 @@
+# The phone app's agent: `rc247 app setup` installs it.
+#
+# It listens on this computer's Tailscale address only, and waits for that address at boot.
+
+[Unit]
+Description=rc247 phone app agent
+
+[Service]
+# An interactive login shell loads the same PATH (and nvm) as a terminal, which the servers inherit.
+ExecStart=/usr/bin/bash -lic 'exec rc247 app serve'
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
