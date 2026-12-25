@@ -7,8 +7,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -17,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -33,10 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.hassandev.rc247.Agent
 import me.hassandev.rc247.Failure
 import me.hassandev.rc247.MainViewModel
@@ -44,15 +51,32 @@ import me.hassandev.rc247.R
 import me.hassandev.rc247.RemoteState
 import me.hassandev.rc247.StartRequest
 import me.hassandev.rc247.UiState
+import me.hassandev.rc247.Updater
 
 private const val RECENTS_SHOWN = 6
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(state: UiState, model: MainViewModel, snackbar: @Composable () -> Unit) {
+fun HomeScreen(
+    state: UiState,
+    model: MainViewModel,
+    updater: Updater,
+    onUpdate: () -> Unit,
+    snackbar: @Composable () -> Unit,
+) {
+    val update by updater.status.collectAsStateWithLifecycle()
     val remote = state.remote
     Scaffold(
-        topBar = { TopAppBar(title = { ComputerMenu(state, model) }) },
+        topBar = {
+            TopAppBar(
+                title = { ComputerMenu(state, model) },
+                actions = {
+                    IconButton(onClick = { model.showSettings(true) }) {
+                        Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")
+                    }
+                },
+            )
+        },
         snackbarHost = snackbar,
         floatingActionButton = {
             if (remote != null && state.failure == null) {
@@ -63,15 +87,18 @@ fun HomeScreen(state: UiState, model: MainViewModel, snackbar: @Composable () ->
             }
         },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = state.refreshing && remote != null,
-            onRefresh = model::refresh,
-            modifier = Modifier.fillMaxSize().padding(padding),
-        ) {
-            when {
-                state.failure != null -> Unreachable(state, state.failure, model)
-                remote != null -> FolderList(state, remote, model)
-                else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            UpdateBanner(update, onUpdate)
+            PullToRefreshBox(
+                isRefreshing = state.refreshing && remote != null,
+                onRefresh = model::refresh,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                when {
+                    state.failure != null -> Unreachable(state, state.failure, model)
+                    remote != null -> FolderList(state, remote, model)
+                    else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                }
             }
         }
     }
@@ -142,57 +169,83 @@ private fun FolderList(state: UiState, remote: RemoteState, model: MainViewModel
     val projects = remote.projects.filter { it.name.contains(filter.trim(), ignoreCase = true) }
 
     @Composable
-    fun Row(path: String, showPath: Boolean) {
+    fun Folder(path: String, detail: String?, stoppable: Boolean = false) {
         val running = remote.isRunning(path)
-        FolderRow(
-            name = remote.nameOf(path),
-            detail = listOfNotNull(
-                remote.shortPath(path).takeIf { showPath },
-                remote.saved[path]?.let { optionsSummary(it) },
-            ).joinToString("  ").ifEmpty { null },
+        val name = remote.nameOf(path)
+        FolderCard(
+            name = name,
+            detail = detail,
             running = running,
             busy = state.busyPath == path,
             onClickLabel = if (running) "Open session" else "Start session",
             onClick = { model.start(StartRequest(path)) },
             onLongClick = { model.showSheet(path) },
+            action = if (!stoppable) null else {
+                {
+                    TextButton(
+                        onClick = { model.askStop(path) },
+                        enabled = state.busyPath == null,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.semantics { contentDescription = "Stop $name" },
+                    ) {
+                        Icon(painterResource(R.drawable.ic_stop), contentDescription = null, Modifier.size(18.dp))
+                        Text("Stop", Modifier.padding(start = 4.dp))
+                    }
+                }
+            },
         )
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+    LazyVerticalGrid(
+        columns = FolderGrid,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         if (remote.running.isNotEmpty()) {
-            item { SectionTitle("Running") }
-            items(remote.running, key = { "running:${it.path}" }) { Row(it.path, showPath = true) }
+            wide { SectionTitle("Running") }
+            items(remote.running, key = { "running:${it.path}" }) {
+                Folder(it.path, remote.shortPath(it.path), stoppable = true)
+            }
         }
         // Running folders are already at the top.
         val recents = remote.recents.filterNot(remote::isRunning).take(RECENTS_SHOWN)
         if (recents.isNotEmpty()) {
-            item { SectionTitle("Recent") }
-            items(recents, key = { "recent:$it" }) { Row(it, showPath = true) }
+            wide { SectionTitle("Recent") }
+            items(recents, key = { "recent:$it" }) { Folder(it, remote.shortPath(it)) }
         }
-        item { SectionTitle("Projects") }
+        wide { SectionTitle("Projects") }
         if (remote.projects.size > 8) {
-            item {
+            wide {
                 OutlinedTextField(
                     value = filter,
                     onValueChange = { filter = it },
                     placeholder = { Text("Find a project") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
-        items(projects, key = { "project:${it.path}" }) { Row(it.path, showPath = false) }
+        val anySaved = projects.any { it.path in remote.saved }
+        items(projects, key = { "project:${it.path}" }) {
+            Folder(it.path, remote.saved[it.path]?.let(::optionsSummary) ?: "".takeIf { anySaved })
+        }
         if (projects.isEmpty()) {
-            item {
+            wide {
                 Text(
                     "No project matches \"${filter.trim()}\"",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(vertical = 20.dp),
                 )
             }
         }
     }
 }
+
+/** An item across the whole grid. */
+private fun LazyGridScope.wide(content: @Composable () -> Unit) =
+    item(span = { GridItemSpan(maxLineSpan) }) { content() }
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -200,6 +253,6 @@ private fun SectionTitle(text: String) {
         text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
+        modifier = Modifier.padding(start = 4.dp, top = 12.dp).semantics { heading() },
     )
 }

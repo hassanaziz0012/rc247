@@ -16,11 +16,13 @@ import me.hassandev.rc247.ui.App
 
 class MainActivity : ComponentActivity() {
     private val model: MainViewModel by viewModels()
+    private val updater by lazy { Updater.get(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { App(model) }
+        updater.schedule()
+        setContent { App(model, updater) }
         lifecycleScope.launch {
             // Android only lets a visible app open another one, so a session that gets ready in
             // the background opens on the way back here.
@@ -38,6 +40,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.refresh()
+        updater.onShown()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) updater.onHidden()
     }
 
     private fun openClaude(link: String?) {

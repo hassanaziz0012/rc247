@@ -100,7 +100,7 @@ fun OptionsSheet(path: String, state: UiState, remote: RemoteState, model: MainV
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { model.newSession(path) }, enabled = state.busyPath == null) { Text("New session") }
-                    OutlinedButton(onClick = { model.stop(path) }, enabled = state.busyPath == null) { Text("Stop") }
+                    OutlinedButton(onClick = { model.askStop(path) }, enabled = state.busyPath == null) { Text("Stop") }
                 }
             }
 
