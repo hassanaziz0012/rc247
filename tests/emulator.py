@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drives the real app on an Android emulator. GitHub Actions runs it (.github/workflows/tests.yml).
+"""Drives the real app on an Android emulator. GitHub Actions runs it (.github/workflows/android.yml).
 
     python3 tests/emulator.py OLD.apk NEW.apk SCREENSHOT_FOLDER
 
