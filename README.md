@@ -37,7 +37,13 @@ The unit waits for a network connection, then runs `rc247 on`. To turn it off:
 An Android app that starts a session in one tap and opens it in the Claude app. It has your
 projects, the folders you used recently, and a browser for everything else in your home folder.
 Long press a folder to pick its permissions, model and thinking effort, once or for every tap. Running
-folders are at the top, each with a **Stop** button.
+folders are at the top, in lime, each with a **Stop** button.
+
+It's designed with Material 3 Expressive. Every folder has its own shape, colour and letters, made from
+its name (`ui/ProjectMark.kt`), and its shape morphs while a session starts. Lime only ever means running.
+The font is [Google Sans Flex](https://fonts.google.com/specimen/Google+Sans+Flex), cut down to the Latin
+letters and the axes the app uses, under the
+[Open Font License](android/app/src/main/res/raw/google_sans_flex_license.txt).
 
 It reaches each computer over [Tailscale](https://tailscale.com), so it works away from home and
 nothing is open to the internet. On each computer you want to control:
@@ -131,6 +137,9 @@ Projects listed in `ALWAYS_ON` at the top of `bin/rc247` (currently `study`) sta
 python3 -m unittest discover tests        # rc247 and the agent, against stand-ins for systemd and claude
 cd android && ./gradlew testDebugUnitTest # the app
 ```
+
+`scripts/screenshots.sh` saves pictures of every screen of the app, light and dark, with no phone or
+emulator.
 
 Pull requests also run the app on an emulator (`tests/emulator.py`), including a real self-update.
 

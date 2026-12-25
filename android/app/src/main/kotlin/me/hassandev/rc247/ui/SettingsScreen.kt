@@ -1,6 +1,7 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package me.hassandev.rc247.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,25 +10,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.hassandev.rc247.BuildConfig
@@ -35,53 +42,70 @@ import me.hassandev.rc247.R
 import me.hassandev.rc247.UpdateStatus
 import me.hassandev.rc247.Updater
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(updater: Updater, onUpdate: () -> Unit, onBack: () -> Unit, snackbar: @Composable () -> Unit) {
     val status by updater.status.collectAsStateWithLifecycle()
     val automatic by updater.automatic.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            TopAppBar(
+            LargeFlexibleTopAppBar(
                 title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_back), contentDescription = "Back")
-                    }
-                },
+                navigationIcon = { BarButton(R.drawable.ic_back, "Back", Modifier.padding(horizontal = 8.dp), onBack) },
+                scrollBehavior = scroll,
             )
         },
         snackbarHost = snackbar,
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-            Setting(
-                title = if (status is UpdateStatus.Available) "Update now" else "Check for updates",
-                detail = statusText(status) ?: "You have version ${BuildConfig.VERSION_NAME}",
-                modifier = Modifier.clickable(enabled = !status.working, onClick = onUpdate),
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        ) {
+            SectionTitle("Updates")
+            SegmentedListItem(
+                onClick = onUpdate,
+                shapes = ListItemDefaults.segmentedShapes(0, 2),
+                enabled = !status.working,
+                colors = ListItemDefaults.segmentedColors(
+                    containerColor = colors.surfaceContainer,
+                    // Off only because it's busy, and what it's doing should stay readable.
+                    disabledContainerColor = colors.surfaceContainer,
+                    disabledContentColor = colors.onSurface,
+                    disabledSupportingContentColor = colors.onSurfaceVariant,
+                ),
+                leadingContent = {
+                    if (status.working) {
+                        LoadingIndicator(Modifier.size(48.dp))
+                    } else {
+                        ShapedIcon(R.drawable.ic_update, MaterialShapes.Cookie9Sided.toShape(), 48.dp, colors.primary, colors.onPrimary)
+                    }
+                },
+                supportingContent = { Text(statusText(status) ?: "You have version ${BuildConfig.VERSION_NAME}") },
             ) {
-                if (status.working) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(
+                    if (status is UpdateStatus.Available) "Update now" else "Check for updates",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                )
             }
-            Setting(
-                title = "Update automatically",
-                detail = "Installs new versions while the app is closed.",
-                modifier = Modifier.toggleable(automatic, role = Role.Switch, onValueChange = updater::setAutomatic),
-            ) { Switch(checked = automatic, onCheckedChange = null) }
+            SegmentedListItem(
+                checked = automatic,
+                onCheckedChange = updater::setAutomatic,
+                shapes = ListItemDefaults.segmentedShapes(1, 2),
+                colors = ListItemDefaults.segmentedColors(
+                    containerColor = colors.surfaceContainer,
+                    selectedContainerColor = colors.surfaceContainer,
+                    selectedContentColor = colors.onSurface,
+                    selectedSupportingContentColor = colors.onSurfaceVariant,
+                ),
+                leadingContent = {
+                    ShapedIcon(R.drawable.ic_refresh, MaterialShapes.Clover4Leaf.toShape(), 48.dp, colors.secondaryContainer, colors.onSecondaryContainer)
+                },
+                supportingContent = { Text("Installs new versions while the app is closed.") },
+                trailingContent = { Switch(checked = automatic, onCheckedChange = null) },
+            ) { Text("Update automatically", style = MaterialTheme.typography.titleMediumEmphasized) }
         }
-    }
-}
-
-@Composable
-private fun Setting(title: String, detail: String, modifier: Modifier, trailing: @Composable () -> Unit) {
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        trailing()
     }
 }
 
@@ -89,14 +113,30 @@ private fun Setting(title: String, detail: String, modifier: Modifier, trailing:
 @Composable
 fun UpdateBanner(status: UpdateStatus, onUpdate: () -> Unit) {
     if (status !is UpdateStatus.Available && status !is UpdateStatus.Downloading && status !is UpdateStatus.Installing) return
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                statusText(status).orEmpty(),
-                Modifier.weight(1f).padding(vertical = 12.dp),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            if (status is UpdateStatus.Available) TextButton(onClick = onUpdate) { Text("Update") }
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = MaterialTheme.shapes.extraLarge,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(painterResource(R.drawable.ic_update), contentDescription = null)
+                Text(
+                    statusText(status).orEmpty(),
+                    Modifier.weight(1f).padding(vertical = 12.dp),
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                )
+                if (status is UpdateStatus.Available) {
+                    Button(onClick = onUpdate, shapes = ButtonDefaults.shapes()) { Text("Update") }
+                }
+            }
+            if (status is UpdateStatus.Downloading) {
+                LinearWavyProgressIndicator(
+                    progress = { status.percent / 100f },
+                    modifier = Modifier.fillMaxWidth().padding(end = 8.dp, bottom = 12.dp),
+                    trackColor = MaterialTheme.colorScheme.surface,
+                )
+            }
         }
     }
 }
