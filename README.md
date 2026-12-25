@@ -109,8 +109,9 @@ computer's debug key.
 `bypassPermissions`, `default`, `dontAsk` or `plan`. Without it, every server rc247 starts
 (the launcher included) uses `auto`. `--model` and `--effort` set those for one server.
 
-New launcher sessions start on Haiku 5.5 at medium effort. New project sessions start on Opus 5.5
-at medium effort. To change these defaults, edit `LAUNCHER_MODEL`/`LAUNCHER_EFFORT` and
+New launcher sessions start on the newest Haiku at medium effort. New project sessions start on the
+newest Opus at medium effort. Which version is newest depends on the installed Claude Code, so
+`rc247 on` updates it before starting the launcher, and so does every boot. To change these defaults, edit `LAUNCHER_MODEL`/`LAUNCHER_EFFORT` and
 `PROJECT_MODEL`/`PROJECT_EFFORT` at the top of `bin/rc247`. Inside a session you can still switch
 with `/model` or `/effort`.
 
