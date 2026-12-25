@@ -28,6 +28,9 @@ data class UiState(
     val folders: Folders? = null,
     /** A start that needs the folder trusted first. */
     val trustRequest: StartRequest? = null,
+    /** The running folder whose Stop button was tapped, until that's confirmed. */
+    val stopRequest: String? = null,
+    val settings: Boolean = false,
     val message: String? = null,
     /** Set when a session is ready to open in the Claude app. */
     val opening: OpenClaude? = null,
@@ -107,7 +110,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(opening = OpenClaude(link)) }
     }
 
-    fun stop(path: String) = act(path) { it.stop(path) }
+    fun askStop(path: String?) = _state.update { it.copy(stopRequest = path, sheetPath = null) }
+
+    fun stop(path: String) {
+        val name = _state.value.remote?.nameOf(path) ?: path
+        act(path) {
+            it.stop(path)
+            say("Stopped $name")
+        }
+    }
+
+    fun showSettings(show: Boolean) = _state.update { it.copy(settings = show) }
 
     fun forget(path: String) = act(path) { it.forget(path) }
 
@@ -115,7 +128,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun act(path: String, onUntrusted: StartRequest? = null, action: suspend (Agent) -> Unit) {
         val computer = _state.value.computer ?: return
         if (_state.value.busyPath != null) return
-        _state.update { it.copy(busyPath = path, sheetPath = null, trustRequest = null) }
+        _state.update { it.copy(busyPath = path, sheetPath = null, trustRequest = null, stopRequest = null) }
         viewModelScope.launch {
             try {
                 action(Agent(computer))

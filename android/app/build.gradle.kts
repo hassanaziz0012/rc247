@@ -12,6 +12,9 @@ val keystore = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+// Raise this for each release, then run android/release.sh. `-PappVersion=` and `-PupdateUrl=` are for tests.
+val appVersion = providers.gradleProperty("appVersion").getOrElse("1.1.0")
+
 android {
     namespace = "me.hassandev.rc247"
     compileSdk {
@@ -22,8 +25,11 @@ android {
         applicationId = "me.hassandev.rc247"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersion.split(".").fold(0) { code, part -> code * 100 + part.toInt() } // 1.2.3 is 10203
+        versionName = appVersion
+        val updateUrl = providers.gradleProperty("updateUrl")
+            .getOrElse("https://api.github.com/repos/hassanaziz0012/rc247/releases/latest")
+        buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
     }
 
     signingConfigs {
@@ -55,6 +61,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.work:work-runtime:2.12.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     testImplementation("junit:junit:4.13.2")
