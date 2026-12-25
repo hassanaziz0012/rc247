@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -231,10 +233,13 @@ private fun Launcher(state: UiState, remote: RemoteState, model: MainViewModel, 
             columns = tileColumns(columns),
             modifier = Modifier.fillMaxSize(),
             state = grid,
-            contentPadding = PaddingValues(start = SideMargin, end = SideMargin, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = SideMargin, end = SideMargin, top = 3.dp, bottom = 96.dp),
             horizontalArrangement = Arrangement.spacedBy(TileGap),
             verticalArrangement = Arrangement.spacedBy(TileGap),
         ) {
+            // The grid stays where its first visible item is. Without this one, a folder that starts running
+            // would be added out of sight, above the projects.
+            wide("top") { Spacer(Modifier.height(1.dp)) }
             if (remote.running.isNotEmpty()) wide("running") { Running(state, remote, model) }
             // Running folders are already at the top.
             val recents = remote.recents.filterNot(remote::isRunning).take(RECENTS_SHOWN)

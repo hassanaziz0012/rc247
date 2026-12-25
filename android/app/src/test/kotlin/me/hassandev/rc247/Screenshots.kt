@@ -54,12 +54,13 @@ class Screenshots {
         val server = computer()
         val store = ComputerStore(app)
 
-        fun shot(name: String, vararg taps: String, hold: String? = null, paired: Boolean = true, port: Int = server.address.port) {
+        fun shot(name: String, vararg taps: String, hold: String? = null, paired: Boolean = true, port: Int = server.address.port, opened: () -> Unit = {}) {
             if (only !in name) return
             store.save(if (paired) listOf(Computer("desk", "127.0.0.1", port, "t".repeat(24))) else emptyList())
             RuntimeEnvironment.setQualifiers(if (name.endsWith("dark")) "+night" else "+notnight")
             ActivityScenario.launch(MainActivity::class.java).use {
                 settle()
+                opened()
                 taps.forEach { label -> act(label, SemanticsActions.OnClick) }
                 if (hold != null) act(hold, SemanticsActions.OnLongClick)
                 captureScreenRoboImage(File(dir, "$name.png"), RoborazziOptions(taskType = RoborazziTaskType.Record))
@@ -72,6 +73,8 @@ class Screenshots {
                 shot("pair-$theme", paired = false)
                 shot("offline-$theme", port = 9)
                 shot("home-$theme")
+                // Starts running while the app is open: it has to come into view.
+                shot("started-$theme", "Switch computer", "Refresh") { running = listOf("alpha") }
                 recents = listOf("quartermaster", "notes/ideas", "blog")
                 running = listOf("cold-outreach")
                 shot("running-$theme")
