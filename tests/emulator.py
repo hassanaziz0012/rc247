@@ -141,10 +141,10 @@ def main():
         install_old(pairing)
         old = version()
 
-        names = {text: bounds for text, bounds in screen()}
-        row = [n for n in ("alpha", "beta", "blog", "cold-outreach") if n in names and names[n][1] == names["alpha"][1]]
-        assert len(row) == 3, f"expected three folders in the first row, got {row}"
         shot("home")
+        names = {text: bounds for text, bounds in screen()}
+        row = [n for n in ("home", "alpha", "beta", "blog", "cold-outreach") if n in names and names[n][1] == names["alpha"][1]]
+        assert len(row) == 3, f"expected three folders in the first row, got {row}"
 
         # Starting opens the session elsewhere, so come back for the Stop button.
         tap("alpha")
@@ -180,6 +180,9 @@ def main():
         launch()
         find("alpha")  # still paired
         shot("updated")
+    except BaseException:
+        shot("failed")
+        raise
     finally:
         computer.doCleanups()
 
