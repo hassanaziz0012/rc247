@@ -12,6 +12,8 @@ RC247_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 PROJECTS_ROOT="${RC247_PROJECTS_ROOT:-$(dirname "$RC247_DIR")}"
 LAUNCHER_UNIT="rc247"
 UNIT_PREFIX="rc247-"
+# The phone app's agent. Not rc247-*, so it is never mistaken for a project server.
+APP_UNIT="autostart-rc247-app"
 # Reserved project name that means your home folder.
 HOME_PROJECT="home"
 # Projects that live outside the projects root: name -> folder.
@@ -36,14 +38,25 @@ Usage: rc247 <command> [args]
 
   on                         Start the launcher and the always-on projects (${ALWAYS_ON[*]})
   off                        Stop the launcher and every project server
-  up <project> [--mode M]    Start a remote-control server in <project>
-                             M: acceptEdits, auto (default), bypassPermissions, default, dontAsk, plan
-  down <project> | --all     Stop one project server, or all of them
-  ls                         List running servers
-  projects                   List project folders you can start
-  logs <project|launcher>    Show recent output from a server
+  up <project|path> [opts]   Start a remote-control server in a project, or any folder in your home
+       --mode M              acceptEdits, auto (default), bypassPermissions, default, dontAsk, plan
+       --model M             opus, sonnet, haiku, fable or a full model name (default: $PROJECT_MODEL)
+       --effort E            low, medium, high, xhigh, max (default: $PROJECT_EFFORT)
+       --session             Also create a first session, instead of waiting for one from the app
+       --trust               Mark the folder as trusted by Claude first
+  down <project|path> | --all
+                             Stop one project server, or all of them
+  ls [--json]                List running servers
+  projects [--json]          List project folders you can start
+  link [--new] <project|path>
+                             Print the claude.ai link to a server's newest session.
+                             --new: the link that starts another session on it
+  logs <project|path|launcher>
+                             Show recent output from a server
+  app setup | pair | reset   Set up the phone app, show its pairing code, or unpair every phone
 
 Projects root: $PROJECTS_ROOT
+Paths start with /, ~ or a dot.
 '$HOME_PROJECT' is your home folder ($HOME).
 EOF
 }
@@ -108,6 +121,7 @@ start_server() {
     --setenv=PATH \
     --setenv=ANTHROPIC_MODEL="$model" \
     --setenv=CLAUDE_CODE_EFFORT_LEVEL="$effort" \
+    --setenv=RC247_MODE="$mode" \
     -p Restart="$restart" -p RestartSec=10 \
     "$claude_bin" "${args[@]}" </dev/null
 
@@ -118,6 +132,28 @@ start_server() {
     logs="$(journalctl --user -u "$unit.service" -n 5 --no-pager -o cat)"
     stop_unit "$unit" 2>/dev/null || true
     die "$name failed to start:"$'\n'"$logs"
+  fi
+}
+
+# Record the trust prompt's answer in ~/.claude.json, holding the same lock Claude does.
+trust_dir() {
+  local dir="$1" config lock tmp tries=0
+  config="$(readlink -f "$HOME/.claude.json")"
+  [[ -f "$config" ]] || die "no ~/.claude.json yet; run claude once first"
+  lock="$HOME/.claude.json.lock"
+  until mkdir "$lock" 2>/dev/null; do
+    tries=$((tries + 1))
+    [[ $tries -lt 50 ]] || die "~/.claude.json is locked by Claude; try again"
+    sleep 0.1
+  done
+  tmp="$(mktemp "$config.XXXXXX")"
+  if jq --arg p "$dir" '.projects[$p].hasTrustDialogAccepted = true' "$config" >"$tmp" && [[ -s "$tmp" ]]; then
+    mv "$tmp" "$config"
+    rmdir "$lock"
+  else
+    rm -f "$tmp"
+    rmdir "$lock"
+    die "couldn't update ~/.claude.json"
   fi
 }
 
@@ -144,6 +180,53 @@ project_dir() {
   [[ -d "$dir" ]] || die "no such project: $project (see 'rc247 projects')"
   echo "$dir"
 }
+
+is_path() { [[ "$1" == /* || "$1" == "~" || "$1" == "~/"* || "$1" == .* ]]; }
+
+# Turn a project name or a path into its server name. A path that is one of the projects gets the
+# project's plain name, so both ways of starting it share one server. Other folders get
+# dir-<folder>-<hash of the path>.
+server_name() {
+  local target="$1" dir base known
+  if ! is_path "$target"; then
+    echo "$target"
+    return
+  fi
+  [[ "$target" == "~"* ]] && target="$HOME${target:1}"
+  dir="$(realpath -ms -- "$target")"
+  if [[ "$dir" == "$HOME" ]]; then
+    echo "$HOME_PROJECT"
+    return
+  fi
+  [[ "$dir" == "$HOME"/* ]] || die "not inside your home folder: $dir"
+  for known in "${!EXTRA_PROJECTS[@]}"; do
+    if [[ "${EXTRA_PROJECTS[$known]}" == "$dir" ]]; then
+      echo "$known"
+      return
+    fi
+  done
+  base="$(basename -- "$dir")"
+  if [[ "$dir" != "$RC247_DIR" && "$(project_dir "$base" 2>/dev/null)" == "$dir" ]]; then
+    echo "$base"
+    return
+  fi
+  echo "dir-$(printf '%s' "$base" | tr -c 'A-Za-z0-9_' '-' | cut -c1-40)-$(printf '%s' "$dir" | sha1sum | cut -c1-8)"
+}
+
+# The folder a project name or a path stands for.
+target_dir() {
+  local target="$1" dir
+  if ! is_path "$target"; then
+    project_dir "$target"
+    return
+  fi
+  [[ "$target" == "~"* ]] && target="$HOME${target:1}"
+  dir="$(realpath -ms -- "$target")"
+  [[ -d "$dir" ]] || die "no such folder: $dir"
+  echo "$dir"
+}
+
+unit_property() { systemctl --user show -p "$2" --value "$UNIT_PREFIX$1.service"; }
 
 running_projects() {
   systemctl --user list-units --type=service --state=active --no-legend --plain "${UNIT_PREFIX}*.service" \
@@ -181,36 +264,55 @@ cmd_off() {
 }
 
 cmd_up() {
-  local project="" mode=""
+  local target="" mode="" model="$PROJECT_MODEL" effort="$PROJECT_EFFORT" session="" trust=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --mode) [[ $# -ge 2 ]] || die "--mode needs a value"; mode="$2"; shift 2 ;;
+      --mode|--model|--effort)
+        [[ $# -ge 2 ]] || die "$1 needs a value"
+        case "$1" in
+          --mode) mode="$2" ;;
+          --model) model="$2" ;;
+          --effort) effort="$2" ;;
+        esac
+        shift 2 ;;
+      --session) session=1; shift ;;
+      --trust) trust=1; shift ;;
       -*) die "unknown option: $1" ;;
-      *) [[ -z "$project" ]] || die "only one project at a time"; project="$1"; shift ;;
+      *) [[ -z "$target" ]] || die "only one project at a time"; target="$1"; shift ;;
     esac
   done
-  [[ -n "$project" ]] || die "usage: rc247 up <project> [--mode <mode>]"
-  [[ "$project" != "rc247" ]] || die "rc247 is the launcher; use 'rc247 on'"
+  [[ -n "$target" ]] || die "usage: rc247 up <project|path> [--mode M] [--model M] [--effort E]"
+  [[ "$target" != "rc247" ]] || die "rc247 is the launcher; use 'rc247 on'"
   case "$mode" in
     ""|acceptEdits|auto|bypassPermissions|default|manual|dontAsk|plan) ;;
     *) die "invalid mode: $mode (acceptEdits, auto, bypassPermissions, default, dontAsk, plan)" ;;
   esac
+  case "$effort" in
+    low|medium|high|xhigh|max) ;;
+    *) die "invalid effort: $effort (low, medium, high, xhigh, max)" ;;
+  esac
+  [[ "$model" =~ ^[A-Za-z0-9][]A-Za-z0-9._[-]*$ ]] || die "invalid model: $model"
 
-  local dir
-  dir="$(project_dir "$project")"
+  local dir project label
+  dir="$(target_dir "$target")"
+  project="$(server_name "$target")"
+  label="$project"
+  [[ "$project" == dir-* ]] && label="$(basename -- "$dir")"
   if is_active "$UNIT_PREFIX$project"; then
-    echo "$project is already running."
+    echo "$label is already running."
     return
   fi
-  # Skip the empty session remote-control pre-creates in the folder. The server still runs
-  # and accepts sessions on demand from the app.
-  start_server "$UNIT_PREFIX$project" "$dir" "$project" "$mode" "$PROJECT_MODEL" "$PROJECT_EFFORT" \
-    --no-create-session-in-dir
-  echo "Started $project. It should appear in the Claude app in a few seconds."
+  if [[ -n "$trust" ]]; then trust_dir "$dir"; fi
+  # Skip the empty session remote-control pre-creates in the folder, unless asked for. The server
+  # still runs and accepts sessions on demand from the app.
+  local extra="--no-create-session-in-dir"
+  [[ -n "$session" ]] && extra=""
+  start_server "$UNIT_PREFIX$project" "$dir" "$label" "$mode" "$model" "$effort" "$extra"
+  echo "Started $label. It should appear in the Claude app in a few seconds."
 }
 
 cmd_down() {
-  [[ $# -eq 1 ]] || die "usage: rc247 down <project> | --all"
+  [[ $# -eq 1 ]] || die "usage: rc247 down <project|path> | --all"
   if [[ "$1" == "--all" ]]; then
     local projects
     projects="$(running_projects)"
@@ -221,26 +323,68 @@ cmd_down() {
     done <<<"$projects"
     return
   fi
-  if ! is_active "$UNIT_PREFIX$1"; then
+  local project
+  project="$(server_name "$1")"
+  if ! is_active "$UNIT_PREFIX$project"; then
     echo "$1 isn't running."
     return
   fi
-  stop_unit "$UNIT_PREFIX$1"
+  stop_unit "$UNIT_PREFIX$project"
   echo "Stopped $1."
 }
 
+# One line of JSON per running server.
+running_json() {
+  local project dir env word mode model effort
+  while read -r project; do
+    [[ -n "$project" ]] || continue
+    dir="$(unit_property "$project" WorkingDirectory)"
+    env="$(unit_property "$project" Environment)"
+    mode="" model="" effort=""
+    for word in $env; do
+      case "$word" in
+        RC247_MODE=*) mode="${word#*=}" ;;
+        ANTHROPIC_MODEL=*) model="${word#*=}" ;;
+        CLAUDE_CODE_EFFORT_LEVEL=*) effort="${word#*=}" ;;
+      esac
+    done
+    jq -nc --arg id "$project" --arg path "$dir" --arg mode "$mode" --arg model "$model" \
+      --arg effort "$effort" '{$id, $path, $mode, $model, $effort}'
+  done <<<"$(running_projects)"
+}
+
 cmd_ls() {
+  if [[ "${1:-}" == "--json" ]]; then
+    running_json | jq -sc .
+    return
+  fi
   if is_active "$LAUNCHER_UNIT"; then echo "launcher  (on)"; else echo "launcher  (off)"; fi
   local projects
   projects="$(running_projects)"
   if [[ -z "$projects" ]]; then
     echo "No project servers running."
   else
-    echo "$projects"
+    local project
+    while read -r project; do
+      if [[ "$project" == dir-* ]]; then
+        echo "$project  ($(unit_property "$project" WorkingDirectory))"
+      else
+        echo "$project"
+      fi
+    done <<<"$projects"
   fi
 }
 
 cmd_projects() {
+  if [[ "${1:-}" == "--json" ]]; then
+    local name dir
+    while read -r name; do
+      # Skips projects whose folder doesn't exist on this computer.
+      dir="$(project_dir "$name" 2>/dev/null)" || continue
+      jq -nc --arg name "$name" --arg path "$dir" '{$name, $path}'
+    done <<<"$(cmd_projects)" | jq -sc .
+    return
+  fi
   echo "$HOME_PROJECT"
   printf '%s\n' "${!EXTRA_PROJECTS[@]}"
   local group roots=("$PROJECTS_ROOT") skip=()
@@ -252,11 +396,57 @@ cmd_projects() {
   find "${roots[@]}" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" ! -name "$HOME_PROJECT" "${skip[@]}" -printf '%f\n' | sort
 }
 
+cmd_link() {
+  local new=""
+  if [[ "${1:-}" == "--new" ]]; then new=1; shift; fi
+  [[ $# -eq 1 ]] || die "usage: rc247 link [--new] <project|path>"
+  local project since output link=""
+  project="$(server_name "$1")"
+  is_active "$UNIT_PREFIX$project" || die "$1 isn't running"
+  since="$(systemctl --user show --timestamp=unix -p ActiveEnterTimestamp --value "$UNIT_PREFIX$project.service")"
+  # --all, because the server's output has terminal escapes that journalctl would hide as a blob.
+  output="$(journalctl --user -u "$UNIT_PREFIX$project.service" ${since:+--since "$since"} \
+    -n 2000 --no-pager -o cat --all)"
+  if [[ -z "$new" ]]; then
+    link="$(grep -aoE 'https://claude\.ai/code/(session|cse)_[A-Za-z0-9_-]+' <<<"$output" | tail -n 1 || true)"
+  fi
+  if [[ -z "$link" ]]; then
+    link="$(grep -aoE 'https://claude\.ai/code\?environment=[A-Za-z0-9_-]+' <<<"$output" | tail -n 1 || true)"
+  fi
+  [[ -n "$link" ]] || die "no link from $1 yet"
+  echo "$link"
+}
+
 cmd_logs() {
-  [[ $# -eq 1 ]] || die "usage: rc247 logs <project|launcher>"
-  local unit="$UNIT_PREFIX$1"
-  [[ "$1" == "launcher" ]] && unit="$LAUNCHER_UNIT"
+  [[ $# -eq 1 ]] || die "usage: rc247 logs <project|path|launcher>"
+  local unit="$LAUNCHER_UNIT"
+  [[ "$1" == "launcher" ]] || unit="$UNIT_PREFIX$(server_name "$1")"
   journalctl --user -u "$unit.service" -n 40 --no-pager -o cat
+}
+
+cmd_app() {
+  local agent="$RC247_DIR/agent/rc247_agent.py"
+  case "${1:-}" in
+    setup)
+      command -v tailscale >/dev/null || die "the phone app connects over Tailscale, which isn't installed"
+      if ! command -v rc247 >/dev/null; then
+        mkdir -p "$HOME/.local/bin"
+        ln -s "$RC247_DIR/bin/rc247" "$HOME/.local/bin/rc247"
+        echo "Linked rc247 into ~/.local/bin."
+      fi
+      systemctl --user enable --quiet "$RC247_DIR/systemd/$APP_UNIT.service"
+      systemctl --user restart "$APP_UNIT.service"
+      loginctl enable-linger "$USER" || echo "warning: couldn't enable linger, so the agent starts at login, not at boot" >&2
+      echo "The phone agent is running, and starts at boot."
+      python3 "$agent" pair ;;
+    pair) python3 "$agent" pair ;;
+    reset)
+      python3 "$agent" reset
+      systemctl --user try-restart "$APP_UNIT.service"
+      python3 "$agent" pair ;;
+    serve) exec python3 "$agent" serve ;;
+    *) die "usage: rc247 app setup | pair | reset" ;;
+  esac
 }
 
 command="${1:-}"
@@ -266,8 +456,12 @@ case "$command" in
   off) cmd_off ;;
   up) cmd_up "$@" ;;
   down) cmd_down "$@" ;;
-  ls) cmd_ls ;;
-  projects) cmd_projects ;;
+  ls) cmd_ls "$@" ;;
+  projects) cmd_projects "$@" ;;
+  link) cmd_link "$@" ;;
+  app) cmd_app "$@" ;;
+  # The defaults, for the phone app.
+  defaults) jq -nc --arg mode "$DEFAULT_MODE" --arg model "$PROJECT_MODEL" --arg effort "$PROJECT_EFFORT" '{$mode, $model, $effort}' ;;
   logs) cmd_logs "$@" ;;
   -h|--help|help|"") usage ;;
   *) die "unknown command: $command (try 'rc247 help')" ;;

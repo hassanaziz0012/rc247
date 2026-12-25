@@ -32,20 +32,60 @@ loginctl enable-linger "$USER"   # start user services at boot, not at login
 The unit waits for a network connection, then runs `rc247 on`. To turn it off:
 `systemctl --user disable autostart-rc247.service`.
 
+## Phone app
+
+An Android app that starts a session in one tap and opens it in the Claude app. It has your
+projects, the folders you used recently, and a browser for everything else in your home folder.
+Long press a folder to pick its permissions, model and thinking effort, once or for every tap.
+
+It reaches each computer over [Tailscale](https://tailscale.com), so it works away from home and
+nothing is open to the internet. On each computer you want to control:
+
+```bash
+bin/rc247 app setup
+```
+
+This installs the agent as a user service that starts at boot, and shows a QR code. In the app, tap
+**Scan code**. You can pair several computers and switch between them at the top of the app.
+
+- `rc247 app pair` shows the code again, for another phone.
+- `rc247 app reset` unpairs every phone and shows a new code. Use it if you lose a phone.
+
+The code holds a token that can start sessions on your computer, so keep it private. The agent
+(`agent/rc247_agent.py`) only listens on the Tailscale address, port 7247. If the app can't connect
+and your firewall filters Tailscale traffic, allow that port on the `tailscale0` interface.
+
+Starting in a folder that Claude hasn't been used in asks whether to trust it first.
+
+### Build the app
+
+Needs JDK 17 or newer and the Android SDK:
+
+```bash
+cd android && ./gradlew assembleRelease
+```
+
+The APK ends up in `android/app/build/outputs/apk/release/`. An update only installs over a build
+signed with the same key, so put the release key (`rc247-release.jks`) and its
+`keystore.properties` in `android/` first. Both are gitignored. Without them, the build uses this
+computer's debug key.
+
 ## Commands
 
 | At your PC | From the launcher session | |
 |---|---|---|
 | `rc247 on` / `rc247 off` | | Start the launcher and always-on projects / stop everything |
-| `rc247 up <project> [--mode M]` | `/up <project>` | Start a server in a project |
-| `rc247 down <project>` / `--all` | `/down <project>` | Stop one or all project servers |
+| `rc247 up <project\|path> [options]` | `/up <project>` | Start a server in a project, or any folder in your home |
+| `rc247 down <project\|path>` / `--all` | `/down <project>` | Stop one or all project servers |
 | `rc247 ls` | `/ls` | Show what's running |
 | `rc247 projects` | | List folders you can start |
-| `rc247 logs <project\|launcher>` | | Recent output from a server |
+| `rc247 link <project\|path>` | | Print the link to a server's newest session |
+| `rc247 logs <project\|path\|launcher>` | | Recent output from a server |
+| `rc247 app setup` / `pair` / `reset` | | Set up the phone app, show its code, or unpair every phone |
 
 `--mode` sets the permission mode for that server's sessions: `acceptEdits`, `auto`,
 `bypassPermissions`, `default`, `dontAsk` or `plan`. Without it, every server rc247 starts
-(the launcher included) uses `auto`.
+(the launcher included) uses `auto`. `--model` and `--effort` set those for one server.
 
 New launcher sessions start on Haiku 5.5 at medium effort. New project sessions start on Opus 5.5
 at medium effort. To change these defaults, edit `LAUNCHER_MODEL`/`LAUNCHER_EFFORT` and
@@ -68,6 +108,13 @@ Projects outside the projects root go in the `EXTRA_PROJECTS` map at the top of 
 Projects listed in `ALWAYS_ON` at the top of `bin/rc247` (currently `study`) start with
 `rc247 on`, so also at boot, and restart whenever they exit. `rc247 down <project>`,
 `rc247 down --all` and `rc247 off` still stop them, until the next `rc247 on` or boot.
+
+## Tests
+
+```bash
+python3 -m unittest discover tests        # rc247 and the agent, against stand-ins for systemd and claude
+cd android && ./gradlew testDebugUnitTest # the app
+```
 
 ## Author
 
