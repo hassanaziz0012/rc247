@@ -70,6 +70,22 @@ def tap(label, **options):
     adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
 
 
+def type_text(text):
+    """Types slowly, since the emulator drops characters typed at full speed, and checks the result."""
+    for _ in range(4):
+        time.sleep(2)
+        for i in range(0, len(text), 8):
+            adb("shell", "input", "text", f"'{text[i:i + 8]}'")
+            time.sleep(0.2)
+        time.sleep(1)
+        if text in [label for label, _ in screen()]:
+            return
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        adb("shell", "input", "keyevent", "KEYCODE_DEL")
+    shot("failed")
+    raise AssertionError(f"couldn't type the text. On screen: {[label for label, _ in screen()]}")
+
+
 def shot(name):
     png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout
     (SHOTS / f"{name}.png").write_bytes(png)
@@ -101,7 +117,7 @@ def install_old(pairing):
     adb("shell", "appops", "set", APP, "REQUEST_INSTALL_PACKAGES", "allow")
     launch()
     tap("Or paste the code")
-    adb("shell", "input", "text", f"'{pairing}'")
+    type_text(pairing)
     tap("Pair")
     find("alpha")
 
