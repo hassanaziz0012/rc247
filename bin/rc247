@@ -397,13 +397,15 @@ cmd_projects() {
   fi
   echo "$HOME_PROJECT"
   printf '%s\n' "${!EXTRA_PROJECTS[@]}"
-  local group roots=("$PROJECTS_ROOT") skip=()
+  # A name is listed once even if several folders have it, because project_dir only finds one of them.
+  local name group roots=("$PROJECTS_ROOT") skip=()
+  for name in "${!EXTRA_PROJECTS[@]}"; do skip+=(! -name "$name"); done
   for group in "${PROJECT_GROUPS[@]}"; do
     [[ -d "$PROJECTS_ROOT/$group" ]] || continue
     roots+=("$PROJECTS_ROOT/$group")
     skip+=(! -path "$PROJECTS_ROOT/$group")
   done
-  find "${roots[@]}" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" ! -name "$HOME_PROJECT" "${skip[@]}" -printf '%f\n' | sort
+  find "${roots[@]}" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -samefile "$RC247_DIR" ! -name "$HOME_PROJECT" "${skip[@]}" -printf '%f\n' | sort -u
 }
 
 cmd_link() {
