@@ -147,14 +147,17 @@ data class StartRequest(
     val trust: Boolean = false,
 )
 
+/** Lists each folder once, because the home screen crashes on two items with the same path. */
 fun parseState(json: JSONObject): RemoteState {
     val options = json.getJSONObject("options")
     val saved = json.getJSONObject("saved")
     return RemoteState(
         home = json.getString("home"),
-        projects = json.getJSONArray("projects").objects().map { Project(it.getString("name"), it.getString("path")) },
-        running = json.getJSONArray("running").objects().map { Server(it.getString("path"), it.toOptions()) },
-        recents = json.getJSONArray("recents").objects().map { it.getString("path") },
+        projects = json.getJSONArray("projects").objects().map { Project(it.getString("name"), it.getString("path")) }
+            .distinctBy { it.path },
+        running = json.getJSONArray("running").objects().map { Server(it.getString("path"), it.toOptions()) }
+            .distinctBy { it.path },
+        recents = json.getJSONArray("recents").objects().map { it.getString("path") }.distinct(),
         saved = saved.keys().asSequence().associateWith { saved.getJSONObject(it).toOptions() },
         modes = options.getJSONArray("mode").strings(),
         models = options.getJSONArray("model").strings(),

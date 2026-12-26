@@ -164,6 +164,16 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.call("/v1/start", {"path": str(self.projects)}, token="wrong")[0], 401)
         self.assertEqual(stat.S_IMODE((self.home / ".config/rc247/app-token").stat().st_mode), 0o600)
 
+    def test_projects_with_the_same_name_are_listed_once(self):
+        for folder in ("code/beta", "code/study", "Documents/Study"):
+            (self.home / folder).mkdir()
+        self.assertEqual(sorted(self.cli("projects").stdout.split()), ["alpha", "beta", "home", "study"])
+        projects = json.loads(self.cli("projects", "--json").stdout)
+        self.assertEqual({p["name"]: p["path"] for p in projects}, {
+            "home": str(self.home), "study": str(self.home / "Documents/Study"),
+            "alpha": str(self.projects / "alpha"), "beta": str(self.projects / "beta")})
+        self.assertEqual(len(projects), 4)
+
     def test_agent_start_and_recents(self):
         self.start_agent()
         notes = str(self.home / "Documents/My Notes")
