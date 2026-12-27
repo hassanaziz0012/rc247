@@ -1,6 +1,7 @@
 package me.hassandev.rc247.ui
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -35,11 +36,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.hassandev.rc247.MainViewModel
 import me.hassandev.rc247.R
+import me.hassandev.rc247.StorageAlerts
 import me.hassandev.rc247.Updater
 
 @Composable
@@ -75,6 +78,17 @@ fun App(model: MainViewModel, updater: Updater) {
         }
     }
 
+    // Once: Android remembers the answer, and its settings can change it.
+    val asked = LocalContext.current.getSharedPreferences("alerts", Context.MODE_PRIVATE)
+    val allowed = StorageAlerts.allowed(LocalContext.current)
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(state.computer != null) {
+        if (state.computer != null && !allowed && !asked.getBoolean("asked", false)) {
+            asked.edit { putBoolean("asked", true) }
+            askToNotify.launch("android.permission.POST_NOTIFICATIONS")
+        }
+    }
+
     Rc247Theme {
         val host = @Composable { SnackbarHost(snackbar) }
         val remote = state.remote
@@ -82,12 +96,16 @@ fun App(model: MainViewModel, updater: Updater) {
             state.computer == null || state.pairing -> Screen.Pair
             state.settings -> Screen.Settings
             state.browsing && remote != null -> Screen.Browse
+            state.storage != null -> Screen.Storage
+            state.stats -> Screen.Stats
             else -> Screen.Home
         }
         BackHandler(enabled = state.pairing || (screen != Screen.Pair && screen != Screen.Home)) {
             when (screen) {
                 Screen.Settings -> model.showSettings(false)
                 Screen.Browse -> model.browseUp()
+                Screen.Storage -> model.storageBack()
+                Screen.Stats -> model.showStats(false)
                 else -> model.showPairing(false)
             }
         }
@@ -95,9 +113,10 @@ fun App(model: MainViewModel, updater: Updater) {
         val fade = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
         AnimatedContent(
             screen,
-            // Home is on the left of everything else.
+            // Home is on the left of everything else, and storage on the right.
             transitionSpec = {
-                val direction = if (targetState == Screen.Home) -1 else 1
+                val back = targetState == Screen.Home || (targetState == Screen.Stats && initialState == Screen.Storage)
+                val direction = if (back) -1 else 1
                 (slideInHorizontally(slide) { direction * it / 4 } + fadeIn(fade)) togetherWith
                     (slideOutHorizontally(slide) { -direction * it / 4 } + fadeOut(fade)) using null
             },
@@ -107,12 +126,16 @@ fun App(model: MainViewModel, updater: Updater) {
                 Screen.Pair -> PairScreen(model, canGoBack = state.pairing, snackbar = host)
                 Screen.Settings -> SettingsScreen(updater, update, onBack = { model.showSettings(false) }, snackbar = host)
                 Screen.Browse -> if (remote != null) BrowseScreen(state, remote, model, host)
+                Screen.Stats -> StatsScreen(state, model, host)
+                Screen.Storage -> state.storage?.let { storage -> StorageScreen(storage, state, model, host) }
                 Screen.Home -> HomeScreen(state, model, updater, update, host)
             }
         }
 
         val sheetPath = state.sheetPath
         if (sheetPath != null && remote != null) OptionsSheet(sheetPath, state, remote, model)
+
+        state.storage?.takeIf { it.confirming }?.let { DeleteDialog(it, model) }
 
         state.trustRequest?.let { request ->
             AlertDialog(
@@ -159,4 +182,4 @@ fun App(model: MainViewModel, updater: Updater) {
     }
 }
 
-private enum class Screen { Pair, Settings, Browse, Home }
+private enum class Screen { Pair, Settings, Browse, Storage, Stats, Home }

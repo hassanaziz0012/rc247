@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -64,7 +65,8 @@ cat "$FAKE_UNITS/$u/log"
 
 class AppTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        # GitHub's own folder, because the agent never deletes from a disk mounted in /tmp.
+        tmp = tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP"))
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
         self.home = root / "home"
@@ -80,10 +82,17 @@ class AppTest(unittest.TestCase):
             path.write_text("#!/usr/bin/env bash\n" + body)
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
         self.root = root
+        # Everything is on one disk, with two more disks and a network folder connected.
+        for folder in ("data", "home/.remote", "home/.media/usb"):
+            (root / folder).mkdir(parents=True)
+        (root / "mounts").write_text("".join(f"{device} {path} x rw 0 0\n" for device, path in (
+            ("/dev/sda1", root), ("/dev/sdb1", root / "data"), ("pc:/", self.home / ".remote"),
+            ("/dev/sdc1", self.home / ".media/usb"))))
         self.env = {
             "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(self.home),
             "FAKE_UNITS": str(root / "units"), "RC247_PROJECTS_ROOT": str(self.projects),
             "RC247_APP_BIND": "127.0.0.1", "RC247_APP_PORT": "17247", "RC247_LINK_WAIT": "0.1",
+            "RC247_MOUNTS": str(root / "mounts"), "RC247_LARGE_FILE_MB": "1",
         }
 
     def cli(self, *args, check=True):
@@ -229,6 +238,103 @@ class AppTest(unittest.TestCase):
         [t.join() for t in threads]
         self.assertEqual(results, [200] * 4)
         self.assertEqual(len(self.call("/v1/state")[1]["running"]), 1)
+
+    def usage(self, path, extra=""):
+        for _ in range(100):
+            status, result = self.call(f"/v1/usage?path={urllib.parse.quote(str(path))}{extra}")
+            if status != 200 or result["done"]:
+                return status, result
+            time.sleep(0.05)
+        self.fail("the scan never finished")
+
+    def fill(self, name, mb):
+        path = self.home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * (mb << 20))
+        return path
+
+    def test_stats(self):
+        self.start_agent()
+        first, second = self.call("/v1/stats")[1], self.call("/v1/stats")[1]
+        self.assertGreaterEqual(second["cpu"]["total"], first["cpu"]["total"])
+        self.assertGreater(first["cpu"]["total"], first["cpu"]["idle"])
+        self.assertTrue(0 < first["memory"]["used"] < first["memory"]["total"])
+        # Network folders aren't disks. The one with the home folder is first.
+        self.assertEqual([(d["mount"], d["start"]) for d in first["disks"]], [
+            (str(self.root), str(self.home)), (str(self.root / "data"),) * 2, (str(self.home / ".media/usb"),) * 2])
+        self.assertEqual(self.call("/v1/stats", token="wrong")[0], 401)
+
+    def test_usage(self):
+        big = self.fill("Videos/old/film\none.mkv", 5)
+        self.fill("small.bin", 2)
+        self.start_agent()
+        result = self.usage(self.home)[1]
+        self.assertEqual([Path(e["path"]).name for e in result["entries"][:2]], ["Videos", "small.bin"])
+        self.assertEqual([e["folder"] for e in result["entries"][:2]], [True, False])
+        self.assertGreaterEqual(result["total"], 7 << 20)
+        self.assertEqual(result["parent"], str(self.root))
+        self.assertIsNone(self.usage(self.root)[1]["parent"])
+        locked = {Path(e["path"]).name: bool(e["locked"]) for e in result["entries"]}
+        self.assertTrue(locked["Documents"] and locked[".remote"] and locked[".media"] and not locked["Videos"])
+        large = self.usage(self.home, "&large=1")[1]["entries"]
+        self.assertEqual([e["path"] for e in large], [str(big), str(self.home / "small.bin")])
+        (self.home / "link").symlink_to(self.root / "outside")
+        for path in (self.home / "link", self.home / "nope", self.home / ".remote", f"{self.home}/../outside", "x"):
+            self.assertEqual(self.usage(path)[0], 400, path)
+
+    def test_delete_refuses(self):
+        """Runs with deleting replaced by a stand-in, so a mistake in the rules can't do any harm."""
+        for name in ("Videos/film.mkv", ".ssh/id", ".config/rc247/x", ".local/share/keyrings/x"):
+            self.fill(name, 0)
+        (self.home / "link").symlink_to(self.root / "outside")
+        good = str(self.home / "Videos/film.mkv")
+        bad = [None, "", "Videos", "/", "//etc", "/etc/passwd", f"{self.home}/", f"{self.home}/Videos/../../outside"]
+        bad += [str(p) for p in (
+            self.home, self.root, self.root / "data", self.root / "outside", self.home / ".ssh", self.home / ".ssh/id",
+            self.home / ".config", self.home / ".local", self.home / "Documents", self.home / ".remote",
+            self.home / ".remote/x", self.home / "code", self.home / ".media", self.home / "link/x", self.projects / "alpha")]
+        out = subprocess.run([sys.executable, "-c", """
+import json, sys
+import machine
+touched = []
+machine.remove = touched.append
+good, bad, running = json.loads(sys.argv[1])
+allowed = []
+for path in bad:
+    try:
+        machine.delete([good, path], running)
+        allowed.append(path)
+    except machine.Refused:
+        pass
+print(json.dumps([allowed, touched, machine.delete([good], running)["deleted"], touched]))
+""", json.dumps([good, bad, [str(self.projects / "alpha")]])],
+                             env={**self.env, "PYTHONPATH": str(REPO / "agent")}, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        allowed, _, deleted, touched = json.loads(out.stdout)
+        # One bad path stops the whole request, so only the last call got through.
+        self.assertEqual((allowed, deleted, touched), ([], [good], [good]))
+
+    @unittest.skipUnless(os.environ.get("CI"), "really deletes files, so only on GitHub's throwaway machines")
+    def test_delete(self):
+        film = self.fill("Videos/film.mkv", 3)
+        locked = self.fill("go/mod/pkg/a.go", 1)
+        outside = self.root / "outside/precious"
+        outside.write_text("x")
+        (self.home / "go/link").symlink_to(self.root / "outside")
+        (self.home / "link").symlink_to(self.root / "outside")
+        locked.parent.chmod(0o555)
+        locked.parent.parent.chmod(0o555)
+        old = self.root / "data/old"
+        old.mkdir()
+        self.start_agent()
+        self.usage(self.home)
+        paths = [str(p) for p in (film, self.home / "go", self.home / "link", old)]
+        self.assertEqual(self.call("/v1/delete", {"paths": paths}, token="wrong")[0], 401)
+        status, result = self.call("/v1/delete", {"paths": paths})
+        self.assertEqual((status, result), (200, {"deleted": paths, "failed": []}))
+        self.assertFalse(any(os.path.lexists(p) for p in paths))
+        self.assertTrue(outside.exists())  # links go, not what they point to
+        self.assertNotIn("go", [Path(e["path"]).name for e in self.usage(self.home)[1]["entries"]])
 
 
 if __name__ == "__main__":

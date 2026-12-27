@@ -58,11 +58,32 @@ This installs the agent as a user service that starts at boot, and shows a QR co
 - `rc247 app pair` shows the code again, for another phone.
 - `rc247 app reset` unpairs every phone and shows a new code. Use it if you lose a phone.
 
-The code holds a token that can start sessions on your computer, so keep it private. The agent
+The code holds a token that can start sessions and delete files on your computer, so keep it private. The agent
 (`agent/rc247_agent.py`) only listens on the Tailscale address, port 7247. If the app can't connect
 and your firewall filters Tailscale traffic, allow that port on the `tailscale0` interface.
 
 Starting in a folder that Claude hasn't been used in asks whether to trust it first.
+
+### Load and storage
+
+The chart button at the top of the app shows the computer's CPU, memory and disks. The numbers are live
+only while that screen is open. Tap a disk to see what takes up space, as a map and a list, or switch to
+**Large files** for everything over 100 MB and when it was last used. Tick files and folders to delete them.
+
+- Deleting is for good: it skips the trash.
+- The agent (`agent/machine.py`) refuses to delete keys and passwords (`.ssh`, `.gnupg`, `.secrets` and
+  similar), folders the computer needs, such as `.config` or `Documents` themselves, folders with a session
+  running, and anything outside your home folder that isn't on an extra disk.
+- Measuring runs at the lowest priority, and stops when you leave the screen.
+
+Every 6 hours the app looks at each paired computer that's on, and sends a notification if a disk has under
+10% or 20 GB left, whichever is less.
+
+After updating this repo on a computer, restart its agent:
+
+```bash
+systemctl --user restart autostart-rc247-app.service
+```
 
 ### Updates
 
@@ -91,6 +112,11 @@ The APK ends up in `android/app/build/outputs/apk/release/`. An update only inst
 signed with the same key, so put the release key (`rc247-release.jks`) and its
 `keystore.properties` in `android/` first. Both are gitignored. Without them, the build uses this
 computer's debug key.
+
+### Test the app on a phone
+
+`phone-ci rc247 [PR|branch]` tests a separate copy of the app on a real phone, without GitHub's emulators.
+`.phone-ci.json` says how, and `tests/phone.py` is the test. It's a private script, not part of this repo.
 
 ## Commands
 

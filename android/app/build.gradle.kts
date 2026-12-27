@@ -13,7 +13,7 @@ val keystore = Properties().apply {
 }
 
 // Raise this for each release, then run android/release.sh. `-PappVersion=` and `-PupdateUrl=` are for tests.
-val appVersion = providers.gradleProperty("appVersion").getOrElse("1.2.1")
+val appVersion = providers.gradleProperty("appVersion").getOrElse("1.3.0")
 
 android {
     namespace = "me.hassandev.rc247"
@@ -27,6 +27,8 @@ android {
         targetSdk = 36
         versionCode = appVersion.split(".").fold(0) { code, part -> code * 100 + part.toInt() } // 1.2.3 is 10203
         versionName = appVersion
+        // A copy that installs next to the real app, for tests/phone.py.
+        providers.gradleProperty("appSuffix").orNull?.let { applicationIdSuffix = it }
         val updateUrl = providers.gradleProperty("updateUrl")
             .getOrElse("https://api.github.com/repos/hassanaziz0012/rc247/releases/latest")
         buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")

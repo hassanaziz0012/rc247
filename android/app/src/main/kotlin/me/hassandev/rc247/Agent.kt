@@ -32,6 +32,7 @@ data class RemoteState(
     val models: List<String>,
     val efforts: List<String>,
     val defaults: Options,
+    val disks: List<Disk> = emptyList(),
 ) {
     fun nameOf(path: String): String =
         projects.find { it.path == path }?.name
@@ -102,13 +103,35 @@ class Agent(private val computer: Computer) {
         call("/v1/forget", JSONObject().put("path", path))
     }
 
-    private suspend fun call(path: String, body: JSONObject? = null): JSONObject =
+    suspend fun stats(): Stats = newer { parseStats(call("/v1/stats")) }
+
+    /** Ask again until it's done: the computer stops measuring when nobody asks. */
+    suspend fun usage(path: String, large: Boolean, fresh: Boolean): Usage = newer {
+        val flags = (if (large) "&large=1" else "") + if (fresh) "&fresh=1" else ""
+        parseUsage(call("/v1/usage?path=${URLEncoder.encode(path, "UTF-8")}$flags"))
+    }
+
+    /** Deletes for good. A big folder takes a while. */
+    suspend fun delete(paths: Collection<String>): Deleted {
+        val json = call("/v1/delete", JSONObject().put("paths", JSONArray(paths)), waitMs = 15 * 60_000)
+        val failed = json.getJSONArray("failed").objects()
+        return Deleted(json.getJSONArray("deleted").strings().toSet(), failed.size, failed.firstOrNull()?.getString("error"))
+    }
+
+    /** For what older agents don't have. */
+    private suspend fun <T> newer(ask: suspend () -> T): T = try {
+        ask()
+    } catch (e: AgentException) {
+        throw if (e.message == "Not found") AgentException("Update rc247 on ${computer.name} to see this", OUTDATED) else e
+    }
+
+    private suspend fun call(path: String, body: JSONObject? = null, waitMs: Int = 90_000): JSONObject =
         withContext(Dispatchers.IO) {
             val connection = URL("http://${computer.host}:${computer.port}$path").openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 6_000
                 // Starting a server waits for its session's link.
-                connection.readTimeout = 90_000
+                connection.readTimeout = waitMs
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("Authorization", "Bearer ${computer.token}")
                 if (body != null) {
@@ -135,6 +158,7 @@ class Agent(private val computer: Computer) {
     companion object {
         const val OFFLINE = "offline"
         const val UNTRUSTED = "untrusted"
+        const val OUTDATED = "outdated"
     }
 }
 
@@ -163,10 +187,11 @@ fun parseState(json: JSONObject): RemoteState {
         models = options.getJSONArray("model").strings(),
         efforts = options.getJSONArray("effort").strings(),
         defaults = json.getJSONObject("defaults").toOptions(),
+        disks = parseDisks(json.optJSONArray("disks")), // older agents don't send it
     )
 }
 
-private fun JSONObject.text(key: String): String? = if (isNull(key)) null else getString(key).ifEmpty { null }
+internal fun JSONObject.text(key: String): String? = if (isNull(key)) null else getString(key).ifEmpty { null }
 
 /** Only links to claude.ai are ever opened. */
 private fun JSONObject.link(): String? = text("link")?.takeIf { it.startsWith("https://claude.ai/") }
@@ -175,4 +200,4 @@ private fun JSONObject.toOptions() = Options(text("mode"), text("model"), text("
 
 private fun JSONArray.strings() = List(length()) { getString(it) }
 
-private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
+internal fun JSONArray.objects() = List(length()) { getJSONObject(it) }

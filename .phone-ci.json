@@ -1,0 +1,6 @@
+{
+  "build": "cd android && ./gradlew testDebugUnitTest assembleDebug -PappSuffix=.phoneci",
+  "apk": "android/app/build/outputs/apk/debug/app-debug.apk",
+  "package": "me.hassandev.rc247.phoneci",
+  "test": "python3 tests/phone.py"
+}

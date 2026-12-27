@@ -26,7 +26,7 @@ from test_app import AppTest
 
 APP = "me.hassandev.rc247"
 HOST = "100.64.0.1"
-OLD, NEW, SHOTS = (Path(a).resolve() for a in sys.argv[1:4])
+OLD = NEW = SHOTS = Path()
 
 
 def adb(*args):
@@ -96,7 +96,7 @@ def version():
 
 
 def launch():
-    adb("shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity")
+    adb("shell", "am", "start", "-W", "-n", f"{APP}/me.hassandev.rc247.MainActivity")
 
 
 class GitHub(SimpleHTTPRequestHandler):
@@ -111,18 +111,49 @@ def publish(folder, tag):
     (folder / "latest").write_text(json.dumps(release))
 
 
-def install_old(pairing):
-    subprocess.run(["adb", "uninstall", APP], capture_output=True)
-    adb("install", OLD)
-    adb("shell", "appops", "set", APP, "REQUEST_INSTALL_PACKAGES", "allow")
+def pair(computer, host):
     launch()
     tap("Or paste the code")
-    type_text(pairing)
+    type_text("rc247://pair?" + urllib.parse.urlencode(
+        {"name": "desk", "host": host, "port": 17247, "token": computer.token}))
     tap("Pair")
     find("alpha")
 
 
+def install_old(computer):
+    subprocess.run(["adb", "uninstall", APP], capture_output=True)
+    adb("install", "-g", OLD)  # -g: allows notifications, so nothing asks
+    adb("shell", "appops", "set", APP, "REQUEST_INSTALL_PACKAGES", "allow")
+    pair(computer, HOST)
+
+
+def look_at_storage(computer):
+    """From the home screen to the question whether to delete two things."""
+    for name, mb in (("Videos/trip.mkv", 90), ("Videos/old.mkv", 30), ("Downloads/linux.iso", 60), ("Music/a.flac", 25),
+                     ("Games/save.bin", 18), ("Pictures/raw.dng", 12), ("backup.tar", 40), ("notes.pdf", 3)):
+        computer.fill(name, mb)
+    tap("Computer stats")
+    find(r"\d+%")
+    time.sleep(12)
+    shot("stats")
+    tap("Home disk")
+    find("Select Videos")
+    shot("storage")
+    tap("Large files")
+    find("Select trip.mkv")
+    shot("large")
+    tap("Everything")
+    tap("Select backup.tar")  # first, because the Delete button then covers it
+    tap("Select Downloads")
+    shot("selected")
+    tap("Delete 2 .*")
+    find("Delete .* for good\\?")
+    shot("delete")
+
+
 def main():
+    global OLD, NEW, SHOTS
+    OLD, NEW, SHOTS = (Path(a).resolve() for a in sys.argv[1:4])
     SHOTS.mkdir(parents=True, exist_ok=True)
     computer = AppTest()
     computer.setUp()
@@ -135,10 +166,8 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         computer.start_agent()
-        pairing = "rc247://pair?" + urllib.parse.urlencode(
-            {"name": "desk", "host": HOST, "port": 17247, "token": computer.token})
         publish(github, "v0.0.1")
-        install_old(pairing)
+        install_old(computer)
         old = version()
 
         shot("home")
@@ -160,6 +189,18 @@ def main():
         wait("alpha to stop", lambda: "No project servers" in computer.cli("ls").stdout)
         find("Stopped alpha")
 
+        # Storage: look around, then really delete something.
+        look_at_storage(computer)
+        tap("Delete", last=True)
+        wait("the files to be deleted", lambda: not (computer.home / "Downloads").exists() and not (computer.home / "backup.tar").exists())
+        find("Deleted .* MB")
+        assert (computer.home / "Videos/trip.mkv").exists() and (computer.home / "notes.pdf").exists()
+        shot("deleted")
+        for _ in range(2):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            time.sleep(2)
+        find("alpha")
+
         tap("Settings")
         tap("Check for updates")
         find(f"Version {old} is the newest")
@@ -170,7 +211,7 @@ def main():
         print("Updated from Settings", flush=True)
 
         # Automatic: the open app only offers it, then installs it after being left.
-        install_old(pairing)
+        install_old(computer)
         find("Version 9.0.0 is available")
         shot("available")
         assert version() == old, "updated while the app was open"
