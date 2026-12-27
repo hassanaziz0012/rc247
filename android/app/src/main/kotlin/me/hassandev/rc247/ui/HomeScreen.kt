@@ -123,6 +123,7 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    BarButton(R.drawable.ic_stats, "Computer stats", Modifier.padding(end = 8.dp)) { model.showStats(true) }
                     BarButton(R.drawable.ic_settings, "Settings", Modifier.padding(end = 8.dp)) { model.showSettings(true) }
                 },
                 scrollBehavior = scroll,
@@ -144,6 +145,8 @@ fun HomeScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             UpdateBanner(update, onUpdate)
+            val low = remote?.disks?.filter { it.low }.orEmpty()
+            if (state.failure == null && low.isNotEmpty()) LowStorageBanner(low) { model.openStorage(low.first().start) }
             val pull = rememberPullToRefreshState()
             val refreshing = state.refreshing && remote != null
             PullToRefreshBox(
@@ -174,7 +177,7 @@ private fun summary(state: UiState): String {
 }
 
 @Composable
-private fun ComputerMenu(open: Boolean, onClose: () -> Unit, state: UiState, model: MainViewModel) {
+fun ComputerMenu(open: Boolean, onClose: () -> Unit, state: UiState, model: MainViewModel) {
     val current = state.computer ?: return
 
     @Composable

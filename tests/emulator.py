@@ -113,7 +113,7 @@ def publish(folder, tag):
 
 def install_old(pairing):
     subprocess.run(["adb", "uninstall", APP], capture_output=True)
-    adb("install", OLD)
+    adb("install", "-g", OLD)  # -g: allows notifications, so nothing asks
     adb("shell", "appops", "set", APP, "REQUEST_INSTALL_PACKAGES", "allow")
     launch()
     tap("Or paste the code")
@@ -159,6 +159,37 @@ def main():
         tap("Stop", last=True)
         wait("alpha to stop", lambda: "No project servers" in computer.cli("ls").stdout)
         find("Stopped alpha")
+
+        # Storage: look around, then really delete something.
+        for name, mb in (("Videos/trip.mkv", 90), ("Videos/old.mkv", 30), ("Downloads/linux.iso", 60), ("Music/a.flac", 25),
+                         ("Games/save.bin", 18), ("Pictures/raw.dng", 12), ("backup.tar", 40), ("notes.pdf", 3)):
+            computer.fill(name, mb)
+        tap("Computer stats")
+        find(r"\d+%")
+        time.sleep(12)
+        shot("stats")
+        tap("Home disk")
+        find("Select Videos")
+        shot("storage")
+        tap("Large files")
+        find("Select trip.mkv")
+        shot("large")
+        tap("Everything")
+        tap("Select Downloads")
+        tap("Select backup.tar")
+        shot("selected")
+        tap("Delete 2 .*")
+        find("Delete .* for good\\?")
+        shot("delete")
+        tap("Delete", last=True)
+        wait("the files to be deleted", lambda: not (computer.home / "Downloads").exists() and not (computer.home / "backup.tar").exists())
+        find("Deleted .* MB")
+        assert (computer.home / "Videos/trip.mkv").exists() and (computer.home / "notes.pdf").exists()
+        shot("deleted")
+        for _ in range(2):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            time.sleep(2)
+        find("alpha")
 
         tap("Settings")
         tap("Check for updates")

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """HTTP agent the rc247 phone app talks to.
 
-It only wraps the `rc247` command, and adds what the phone needs on top: folder browsing, the
-recent list and per-folder options. It listens on the Tailscale address, so traffic is encrypted
+It wraps the `rc247` command, and adds what the phone needs on top: folder browsing, the recent list,
+per-folder options, and this computer's load and storage (machine.py). It listens on the Tailscale address, so traffic is encrypted
 by Tailscale, and every request needs the token from the pairing code.
 """
 
@@ -18,6 +18,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
+
+import machine
 
 HOME = os.path.normpath(os.environ["HOME"])
 RC247 = str(Path(__file__).resolve().parent.parent / "bin" / "rc247")
@@ -156,6 +158,7 @@ def get_state(_query):
         "saved": state["saved"],
         "options": OPTIONS,
         "defaults": json.loads(rc247("defaults")),
+        "disks": machine.disks(),
     }
 
 
@@ -245,8 +248,33 @@ def post_forget(body):
     return {}
 
 
-GET = {"/v1/state": get_state, "/v1/folders": get_folders}
-POST = {"/v1/start": post_start, "/v1/link": post_link, "/v1/stop": post_stop, "/v1/forget": post_forget}
+def get_stats(_query):
+    return {**machine.load(), "disks": machine.disks()}
+
+
+def get_usage(query):
+    def flag(name):
+        return query.get(name, ["0"])[0] == "1"
+    try:
+        return machine.usage(query.get("path", [""])[0], large=flag("large"), fresh=flag("fresh"))
+    except machine.Refused as e:
+        raise ApiError(str(e), 400, "refused")
+
+
+def post_delete(body):
+    running = [server["path"] for server in json.loads(rc247("ls", "--json"))]
+    try:
+        result = machine.delete(body.get("paths"), running)
+    except machine.Refused as e:
+        raise ApiError(str(e), 403, "refused")
+    for path in result["deleted"]:
+        print(f"Deleted {path!r}", file=sys.stderr, flush=True)
+    return result
+
+
+GET = {"/v1/state": get_state, "/v1/folders": get_folders, "/v1/stats": get_stats, "/v1/usage": get_usage}
+POST = {"/v1/start": post_start, "/v1/link": post_link, "/v1/stop": post_stop, "/v1/forget": post_forget,
+        "/v1/delete": post_delete}
 
 
 class Handler(BaseHTTPRequestHandler):

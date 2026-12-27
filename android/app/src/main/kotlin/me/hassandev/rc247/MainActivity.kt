@@ -22,6 +22,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         updater.schedule()
+        StorageAlerts.schedule(this)
+        if (savedInstanceState == null) openWarning(intent)
         setContent { App(model, updater) }
         lifecycleScope.launch {
             // Android only lets a visible app open another one, so a session that gets ready in
@@ -35,6 +37,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openWarning(intent)
+    }
+
+    private fun openWarning(intent: Intent) {
+        intent.getStringExtra(StorageAlerts.HOST)?.let(model::showLowStorage)
     }
 
     override fun onStart() {

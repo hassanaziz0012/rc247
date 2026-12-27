@@ -13,7 +13,7 @@ val keystore = Properties().apply {
 }
 
 // Raise this for each release, then run android/release.sh. `-PappVersion=` and `-PupdateUrl=` are for tests.
-val appVersion = providers.gradleProperty("appVersion").getOrElse("1.2.1")
+val appVersion = providers.gradleProperty("appVersion").getOrElse("1.3.0")
 
 android {
     namespace = "me.hassandev.rc247"

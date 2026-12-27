@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -31,6 +32,11 @@ data class UiState(
     /** The running folder whose Stop button was tapped, until that's confirmed. */
     val stopRequest: String? = null,
     val settings: Boolean = false,
+    /** Whether the computer's load and disks are showing. */
+    val stats: Boolean = false,
+    val live: Live? = null,
+    val statsFailure: Failure? = null,
+    val storage: Storage? = null,
     val message: String? = null,
     /** Set when a session is ready to open in the Claude app. */
     val opening: OpenClaude? = null,
@@ -46,6 +52,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var refreshJob: Job? = null
     private var foldersJob: Job? = null
+    private var storageJob: Job? = null
 
     init {
         val computers = store.load()
@@ -70,9 +77,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun select(computer: Computer) {
         store.selectedHost = computer.host
         foldersJob?.cancel()
+        storageJob?.cancel()
         // Keeps `opening`: a session that is ready should still open after switching.
         _state.update {
-            UiState(it.computers, computer, busyPath = null, opening = it.opening)
+            UiState(it.computers, computer, busyPath = null, opening = it.opening, stats = it.stats)
         }
         refresh()
     }
@@ -121,6 +129,125 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showSettings(show: Boolean) = _state.update { it.copy(settings = show) }
+
+    fun showStats(show: Boolean) = _state.update { it.copy(stats = show, live = null, statsFailure = null) }
+
+    /** Follows the computer's load for as long as the caller runs, which is while it's on screen. */
+    suspend fun watchStats(computer: Computer) {
+        val agent = Agent(computer)
+        while (true) {
+            try {
+                val now = agent.stats()
+                _state.update {
+                    if (it.computer != computer) it else it.copy(live = it.live?.next(now) ?: Live.first(now), statsFailure = null)
+                }
+            } catch (e: AgentException) {
+                _state.update { if (it.computer != computer) it else it.copy(statsFailure = Failure(e.message.orEmpty(), e.code)) }
+            }
+            // The load needs two readings, so the second comes quickly.
+            delay(if (_state.value.live?.cpu.isNullOrEmpty()) 500 else STATS_EVERY_MS)
+        }
+    }
+
+    /** Opens the storage of a computer a warning was about. */
+    fun showLowStorage(host: String) {
+        val computer = _state.value.computers.find { it.host == host } ?: return
+        if (computer != _state.value.computer) select(computer)
+        _state.update { it.copy(pairing = false, settings = false, browsing = false, storage = null, stats = true) }
+    }
+
+    fun openStorage(path: String) {
+        val now = _state.value.storage
+        measure(Storage(path, trail = if (now == null) emptyList() else now.trail + now.path))
+    }
+
+    fun showLargeFiles(large: Boolean) {
+        val now = _state.value.storage ?: return
+        if (now.large != large) measure(Storage(now.path, large, now.trail))
+    }
+
+    fun measureAgain() {
+        val now = _state.value.storage ?: return
+        measure(Storage(now.path, now.large, now.trail), fresh = true)
+    }
+
+    /** Clears the selection, then goes back through the folders, then leaves. */
+    fun storageBack() {
+        val now = _state.value.storage ?: return
+        when {
+            now.deleting -> {}
+            now.selected.isNotEmpty() -> _state.update { it.copy(storage = now.copy(selected = emptySet())) }
+            now.trail.isNotEmpty() -> measure(Storage(now.trail.last(), trail = now.trail.dropLast(1)))
+            else -> {
+                storageJob?.cancel()
+                _state.update { it.copy(storage = null) }
+            }
+        }
+    }
+
+    private fun changeStorage(change: (Storage) -> Storage) =
+        _state.update { it.copy(storage = it.storage?.let(change)) }
+
+    private fun measure(storage: Storage, fresh: Boolean = false) {
+        val computer = _state.value.computer ?: return
+        if (_state.value.storage?.deleting == true) return
+        storageJob?.cancel()
+        _state.update { it.copy(storage = storage) }
+        storageJob = viewModelScope.launch {
+            var again = fresh
+            try {
+                while (true) {
+                    val usage = Agent(computer).usage(storage.path, storage.large, again)
+                    again = false
+                    changeStorage { it.copy(usage = usage) }
+                    if (usage.done) break
+                    delay(700)
+                }
+            } catch (e: AgentException) {
+                changeStorage { it.copy(failure = e.message) }
+            }
+        }
+    }
+
+    fun toggleSelected(entry: Entry) {
+        if (entry.locked != null) {
+            say("${entry.name} can't be deleted here. ${entry.locked}")
+            return
+        }
+        changeStorage {
+            if (it.deleting) it else it.copy(selected = if (entry.path in it.selected) it.selected - entry.path else it.selected + entry.path)
+        }
+    }
+
+    fun askDelete(ask: Boolean) = changeStorage { it.copy(confirming = ask) }
+
+    fun deleteSelected() {
+        val computer = _state.value.computer ?: return
+        val storage = _state.value.storage ?: return
+        val chosen = storage.chosen
+        if (chosen.isEmpty() || storage.deleting) return
+        storageJob?.cancel()
+        changeStorage { it.copy(confirming = false, deleting = true) }
+        viewModelScope.launch {
+            var gone = emptySet<String>()
+            try {
+                val result = Agent(computer).delete(chosen.map { it.path })
+                gone = result.paths
+                val size = formatSize(chosen.filter { it.path in gone }.sumOf { it.size })
+                say(
+                    if (result.failed == 0) "Deleted $size"
+                    else "Deleted $size. ${result.failed} couldn't be deleted: ${result.firstError}",
+                )
+            } catch (e: AgentException) {
+                say(e.message.orEmpty())
+            }
+            // Another computer may have been opened meanwhile.
+            if (_state.value.computer != computer || _state.value.storage == null) return@launch
+            changeStorage { it.copy(deleting = false) }
+            measure(Storage(storage.path, storage.large, storage.trail), fresh = true)
+            refresh()
+        }
+    }
 
     fun forget(path: String) = act(path) { it.forget(path) }
 
@@ -188,4 +315,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun say(message: String) = _state.update { it.copy(message = message) }
 
     fun messageShown() = _state.update { it.copy(message = null) }
+
+    private companion object {
+        const val STATS_EVERY_MS = 2_000L
+    }
 }
