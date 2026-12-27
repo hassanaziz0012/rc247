@@ -113,6 +113,11 @@ signed with the same key, so put the release key (`rc247-release.jks`) and its
 `keystore.properties` in `android/` first. Both are gitignored. Without them, the build uses this
 computer's debug key.
 
+### Test the app on a phone
+
+`phone-ci rc247 [PR|branch]` tests a separate copy of the app on a real phone, without GitHub's emulators.
+`.phone-ci.json` says how, and `tests/phone.py` is the test. It's a private script, not part of this repo.
+
 ## Commands
 
 | At your PC | From the launcher session | |
