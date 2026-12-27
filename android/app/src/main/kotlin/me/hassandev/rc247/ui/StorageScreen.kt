@@ -78,7 +78,10 @@ fun StorageScreen(storage: Storage, state: UiState, model: MainViewModel, snackb
         topBar = {
             MediumFlexibleTopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                subtitle = { PathText(short(storage.path), MaterialTheme.colorScheme.onSurfaceVariant) },
+                subtitle = {
+                    if (storage.path == state.remote?.home) Text("Your home folder")
+                    else PathText(short(storage.path), MaterialTheme.colorScheme.onSurfaceVariant)
+                },
                 navigationIcon = { BarButton(R.drawable.ic_back, "Back", Modifier.padding(horizontal = 8.dp), model::storageBack) },
                 actions = {
                     BarButton(R.drawable.ic_refresh, "Measure again", Modifier.padding(end = 8.dp), model::measureAgain)
@@ -251,7 +254,7 @@ private fun EntryRow(
                         checked = selected,
                         onCheckedChange = { onToggle() },
                         enabled = enabled,
-                        modifier = Modifier.semantics { contentDescription = "Select ${entry.name}" },
+                        modifier = Modifier.size(48.dp).semantics { contentDescription = "Select ${entry.name}" },
                     )
                 } else {
                     Box(Modifier.size(48.dp)) // keeps the sizes lined up

@@ -65,7 +65,8 @@ cat "$FAKE_UNITS/$u/log"
 
 class AppTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        # GitHub's own folder, because the agent never deletes from a disk mounted in /tmp.
+        tmp = tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP"))
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
         self.home = root / "home"

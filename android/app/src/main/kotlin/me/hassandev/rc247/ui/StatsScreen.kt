@@ -139,7 +139,7 @@ private fun Meter(name: String, history: List<Float>, detail: String, color: Col
                 )
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1)
             }
-            History(history, color, Modifier.fillMaxWidth().height(72.dp).padding(top = 12.dp))
+            History(history, color, Modifier.fillMaxWidth().height(88.dp).padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp))
         }
     }
 }
