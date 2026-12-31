@@ -61,7 +61,10 @@ data class Entry(val path: String, val size: Long, val usedAt: Long, val folder:
     val name get() = path.substringAfterLast('/')
 }
 
-/** What's in a folder, biggest first. While it isn't [done], more is still being found. */
+/**
+ * What's in a folder, biggest first. While it isn't [done], more is still being found, or older numbers are being
+ * replaced. [age] is how many seconds ago it was measured, or null if it's coming in now.
+ */
 data class Usage(
     val path: String,
     val parent: String?,
@@ -71,6 +74,7 @@ data class Usage(
     val entries: List<Entry>,
     val moreCount: Int,
     val moreSize: Long,
+    val age: Long? = null,
 )
 
 /** The storage screen. [trail] is the folders Back goes through. */
@@ -118,6 +122,7 @@ fun parseUsage(json: JSONObject): Usage {
         }.distinctBy { it.path },
         moreCount = more.getInt("count"),
         moreSize = more.getLong("size"),
+        age = if (json.isNull("age")) null else json.getLong("age"), // older agents don't send it
     )
 }
 
@@ -132,6 +137,15 @@ fun formatSize(bytes: Long): String {
     }
     val decimals = if (unit < 2 || value >= 9.95) 0 else 1
     return String.format(Locale.ROOT, "%.${decimals}f %s", value, units[unit])
+}
+
+/** "Measured 3 hours ago", from seconds. */
+fun formatMeasured(age: Long): String = "Measured " + when {
+    age < 60 -> "just now"
+    age < 3600 -> "${age / 60} min ago"
+    age < 7200 -> "1 hour ago"
+    age < 86_400 -> "${age / 3600} hours ago"
+    else -> formatAge(0, age)
 }
 
 /** "8 months ago". Both are in seconds. */

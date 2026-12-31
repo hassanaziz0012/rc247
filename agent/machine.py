@@ -1,14 +1,17 @@
 """This computer's load and storage, for the phone app: live numbers, what takes up space, and deleting it.
 
-Nothing here runs by itself. Live numbers are a few small reads of /proc, and measuring folders is a
-low-priority `du` or `find` that stops soon after the phone stops asking about it.
+Nothing here runs by itself. Live numbers are a few small reads of /proc. Measuring is a low-priority `du`
+or `find` that the phone starts. It finishes even if the phone goes away, and covers every folder inside,
+so opening those needs no measuring. The results are kept in STORE, also across restarts.
 """
 
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
+import sys
 import threading
 import time
 
@@ -20,8 +23,8 @@ GB = 1024 ** 3
 LOW_SHARE, LOW_BYTES = 0.10, 20 * GB
 LARGE_FILE_MB = int(os.environ.get("RC247_LARGE_FILE_MB", "100"))
 MAX_ENTRIES = 200
-ABANDONED_AFTER = 10  # seconds without the phone asking
-KEEP_FOR = 600
+RESCAN_AFTER = 24 * 3600  # older results still show, while new ones are measured
+STORE = os.path.join(os.environ.get("XDG_STATE_HOME") or f"{HOME}/.local/state", "rc247", "storage.db")
 
 # Never deleted, nor is anything in them.
 SEALED = [f"{HOME}/{name}" for name in (
@@ -29,7 +32,7 @@ SEALED = [f"{HOME}/{name}" for name in (
 # Can't be deleted whole, but what's in them can.
 KEPT = [f"{HOME}/{name}" for name in (
     ".config", ".local", ".local/share", ".local/state", ".local/bin", ".claude", ".claude.json",
-    "Desktop", "Documents")] + [REPO]
+    "Desktop", "Documents")] + [REPO, os.path.dirname(STORE)]
 SYSTEM = ("/bin", "/boot", "/dev", "/efi", "/etc", "/lib", "/lib64", "/nix", "/opt", "/proc", "/root", "/sbin",
           "/srv", "/sys", "/tmp", "/usr", "/var")
 
@@ -109,66 +112,205 @@ def disks():
 
 # --- What takes up space ---
 
-class Scan:
-    """A running or finished measurement of one folder."""
+# Guards the store and the running scans. Reentrant, because a scan finishes while holding it.
+lock = threading.RLock()
+running = []
+failed = set()  # (path, large) of scans that broke, until the phone has been told
+_store = None
 
-    def __init__(self, path, large):
+
+def store():
+    """The results. A folder scan has a row for every folder, a large-files scan one for every large file."""
+    global _store
+    if _store is None:
+        try:
+            _store = open_store(STORE)
+        except (OSError, sqlite3.Error):
+            try:
+                for end in ("", "-wal", "-shm"):  # damaged: it's only measurements
+                    if os.path.exists(STORE + end):
+                        os.unlink(STORE + end)
+                _store = open_store(STORE)
+            except (OSError, sqlite3.Error):
+                _store = open_store(":memory:")
+    return _store
+
+
+def open_store(path):
+    if path != ":memory:":
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+    db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        # Paths are bytes, since names on disk can be anything. finished is empty while a scan runs.
+        db.execute("CREATE TABLE IF NOT EXISTS scans"
+                   " (id INTEGER PRIMARY KEY, path BLOB, large INTEGER, disk TEXT, started REAL, finished REAL)")
+        db.execute("CREATE TABLE IF NOT EXISTS sizes (scan INTEGER, path BLOB, size INTEGER, used INTEGER,"
+                   " PRIMARY KEY (scan, path)) WITHOUT ROWID")
+        # Left over from a restart in the middle of a scan.
+        db.execute("DELETE FROM sizes WHERE scan NOT IN (SELECT id FROM scans WHERE finished IS NOT NULL)")
+        db.execute("DELETE FROM scans WHERE finished IS NULL")
+    except sqlite3.Error:
+        db.close()
+        raise
+    return db
+
+
+class transaction:
+    """Holds the lock, and saves all of the changes made inside or none of them."""
+
+    def __enter__(self):
+        lock.acquire()
+        try:
+            db = store()
+            db.execute("BEGIN")
+            return db
+        except BaseException:
+            lock.release()
+            raise
+
+    def __exit__(self, kind, _error, _trace):
+        try:
+            if kind is None:
+                _store.execute("COMMIT")
+        finally:
+            if _store.in_transaction:
+                _store.execute("ROLLBACK")
+            lock.release()
+
+
+def within(path):
+    """The bounds of every path inside a folder: "0" is the character after "/"."""
+    start = os.fsencode(path.rstrip("/"))
+    return start + b"/", start + b"0"
+
+
+def parents(path, top):
+    """The folders holding path, up to and including top."""
+    while path != top and path != "/":
+        path = os.path.dirname(path)
+        yield path
+
+
+def size_in(db, scan, path):
+    """(size, used) of a path in a scan, or None."""
+    return db.execute("SELECT size, used FROM sizes WHERE scan=? AND path=?", (scan, os.fsencode(path))).fetchone()
+
+
+def resize(db, scan, path, top, change):
+    """Adds to the size of everything that holds path."""
+    db.executemany("UPDATE sizes SET size=MAX(0, size+?) WHERE scan=? AND path=?",
+                   [(change, scan, os.fsencode(p)) for p in parents(path, top)])
+
+
+def drop_inside(db, scan, path):
+    db.execute("DELETE FROM sizes WHERE scan=? AND path=?", (scan, os.fsencode(path)))
+    db.execute("DELETE FROM sizes WHERE scan=? AND path>? AND path<?", (scan, *within(path)))
+
+
+def finished_scans(db, large, disk):
+    """(id, path, started, finished) of the results for a disk, newest first."""
+    rows = db.execute("SELECT id, path, started, finished FROM scans WHERE large=? AND disk=? AND finished IS NOT NULL"
+                      " ORDER BY started DESC", (large, disk)).fetchall()
+    return [(id, os.fsdecode(path), started, finished) for id, path, started, finished in rows]
+
+
+class Scan:
+    """A running measurement of a folder and everything in it."""
+
+    def __init__(self, path, large, disk):
         self.path = path
         self.large = large
-        self.started = self.asked = time.monotonic()
-        self.entries = []
-        self.total = None
-        self.done = self.killed = False
-        polite = ["nice", "-n19", "ionice", "-c3", "stdbuf", "-o0"]
+        self.disk = disk
+        self.started = time.time()
+        self.deleted = []  # (path, size) of folders deleted after they were measured
+        polite = ["nice", "-n19", "ionice", "-c3"]
         if large:
-            command = ["find", path, "-xdev", "-type", "f", "-size", f"+{LARGE_FILE_MB}M",
+            command = ["stdbuf", "-o0", "find", path, "-xdev", "-type", "f", "-size", f"+{LARGE_FILE_MB}M",
                        "-printf", r"%b\t%A@\t%T@\t%p\0"]
         else:
-            command = ["du", "-xa0", "--max-depth=1", "--block-size=1", "--time", "--time-style=+%s", "--", path]
+            command = ["du", "-x0", "--block-size=1", "--time", "--time-style=+%s", "--", path]
+        self.id = time.time_ns()  # never the same as another's, even in a new store
+        with transaction() as db:
+            db.execute("INSERT INTO scans (id, path, large, disk, started) VALUES (?, ?, ?, ?, ?)",
+                       (self.id, os.fsencode(path), large, disk, self.started))
         self.process = subprocess.Popen([*polite, *command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL)
+        running.append(self)
         threading.Thread(target=self.read, daemon=True).start()
-        threading.Thread(target=self.watch, daemon=True).start()
 
     def read(self):
-        rest = b""
-        with self.process.stdout as out:
-            while chunk := out.read1(65536):
-                *rows, rest = (rest + chunk).split(b"\0")
-                for row in rows:
-                    self.add(os.fsdecode(row))
-        self.process.wait()
-        self.done = True
+        global _store
+        try:
+            rest = b""
+            with self.process.stdout as out:
+                while chunk := out.read1(65536):
+                    *rows, rest = (rest + chunk).split(b"\0")
+                    with transaction() as db:
+                        db.executemany("INSERT OR REPLACE INTO sizes VALUES (?, ?, ?, ?)", map(self.parse, rows))
+            self.finish(self.process.wait())
+        except Exception as e:
+            print(f"Measuring {self.path!r} failed: {e!r}", file=sys.stderr, flush=True)
+            self.process.kill()
+            self.process.wait()
+            with lock:
+                running.remove(self)
+                failed.add((self.path, self.large))
+                if isinstance(e, sqlite3.Error):
+                    # Most likely the disk is full, which is when this is needed most: go on without saving.
+                    _store = open_store(":memory:")
+                else:
+                    with transaction() as db:
+                        db.execute("DELETE FROM sizes WHERE scan=?", (self.id,))
+                        db.execute("DELETE FROM scans WHERE id=?", (self.id,))
 
-    def add(self, row):
+    def parse(self, row):
         if self.large:
-            blocks, opened, changed, path = row.split("\t", 3)
-            size, used = int(blocks) * 512, max(float(opened), float(changed))
-        else:
-            size, used, path = row.split("\t", 2)
-            size = int(size)
-            if path == self.path:
-                self.total = size
-                return
-        self.entries.append({
-            "path": path, "size": size, "used": int(float(used)),
-            "folder": not self.large and os.path.isdir(path) and not os.path.islink(path),
-        })
+            blocks, opened, changed, path = row.split(b"\t", 3)
+            return self.id, path, int(blocks) * 512, int(max(float(opened), float(changed)))
+        size, used, path = row.split(b"\t", 2)
+        size = int(size)
+        if self.deleted:
+            size -= sum(gone for folder, gone in self.deleted if inside(folder, os.fsdecode(path)))
+        return self.id, path, max(0, size), int(used)
 
-    def watch(self):
-        while not self.done:
-            if time.monotonic() - self.asked > ABANDONED_AFTER:
-                self.killed = True
-                self.process.kill()
-                return
-            time.sleep(1)
+    def finish(self, code):
+        """Makes this the newest result, and brings older ones for the folders around it up to date."""
+        with transaction() as db:
+            whole = None if self.large else size_in(db, self.id, self.path)
+            # Both commands also fail on folders they may not open, which is fine. Being killed isn't.
+            if code < 0 or not (self.large or whole):
+                raise RuntimeError(f"stopped early ({code})")
+            for id, path, started, _finished in finished_scans(db, self.large, self.disk):
+                if inside(path, self.path):
+                    if started <= self.started:
+                        db.execute("DELETE FROM sizes WHERE scan=?", (id,))
+                        db.execute("DELETE FROM scans WHERE id=?", (id,))
+                elif inside(self.path, path) and started <= self.started:
+                    if self.large:
+                        drop_inside(db, id, self.path)
+                        db.execute("INSERT OR REPLACE INTO sizes SELECT ?, path, size, used FROM sizes WHERE scan=?",
+                                   (id, self.id))
+                    else:
+                        before = size_in(db, id, self.path)
+                        resize(db, id, self.path, path, whole[0] - (before[0] if before else 0))
+                        db.execute("INSERT OR REPLACE INTO sizes VALUES (?, ?, ?, ?)",
+                                   (id, os.fsencode(self.path), *whole))
+            db.execute("UPDATE scans SET finished=? WHERE id=?", (time.time(), self.id))
+        with lock:
+            running.remove(self)
 
-    def stale(self, now):
-        return self.killed or (self.done and now - self.started > KEEP_FOR)
+
+def scan_over(path, large, disk):
+    """The running scan that will answer for a path, if there is one."""
+    return next((s for s in running if s.large == large and s.disk == disk and inside(path, s.path)), None)
 
 
-scans = {}
-scans_lock = threading.Lock()
+def disk_id(mount):
+    """Tells apart two disks that are connected at the same place one after the other."""
+    return f"{mount} {os.statvfs(mount).f_fsid}"
 
 
 def usage(raw, large=False, fresh=False):
@@ -181,24 +323,99 @@ def usage(raw, large=False, fresh=False):
         raise Refused("That isn't on one of this computer's disks")
     if os.path.realpath(path) != path or not os.path.isdir(path):
         raise Refused("That folder isn't there any more")
-    now = time.monotonic()
-    with scans_lock:
-        for key in [key for key, scan in scans.items() if scan.stale(now)]:
-            del scans[key]
-        scan = scans.get((path, large))
-        if scan is None or (fresh and scan.done):
-            scan = scans[(path, large)] = Scan(path, large)
-        scan.asked = now
-    done = scan.done  # read before the entries, so a finished answer has all of them
-    entries = sorted(scan.entries, key=lambda e: -e["size"])
+    here = disk_id(mount[1])
+    now = time.time()
+    with lock:
+        db = store()
+        result = next((row for row in finished_scans(db, large, here)
+                       if inside(path, row[1]) and (large or size_in(db, row[0], path))), None)
+        scan = scan_over(path, large, here)
+        if scan is None and (result is None or fresh or now - result[3] > RESCAN_AFTER):
+            target = path if result is None or fresh else result[1]
+            if fresh:
+                failed.discard((target, large))
+            if (target, large) in failed:
+                failed.remove((target, large))
+                if result is None:
+                    raise Refused("Couldn't measure that folder. Try again")
+            else:
+                scan = Scan(target, large, here)
+        # Old results stay up until the new ones are in. A running scan already knows the folders it's done with.
+        done = scan is None or (not large and size_in(db, scan.id, path) is not None)
+        source = scan.id if scan and (done or result is None) else result[0]
+        if large:
+            entries = [{"path": os.fsdecode(p), "size": size, "used": used, "folder": False} for p, size, used in
+                       db.execute("SELECT path, size, used FROM sizes WHERE scan=? AND path>? AND path<?",
+                                  (source, *within(path))) if os.path.lexists(p)]
+            total = None
+        else:
+            entries, new = contents(db, source, path)
+            total = (size_in(db, source, path) or (None,))[0]
+            if done and not scan:
+                # Folders made since then. A few at a time: they go into the results as they finish.
+                new = [p for p in new if mount_of(p, table) == mount and (p, large) not in failed]
+                for folder in new[:3]:
+                    if scan_over(folder, large, here) is None:
+                        Scan(folder, large, here)
+                done = not new
+    entries.sort(key=lambda e: -e["size"])
     rest = entries[MAX_ENTRIES:]
     return {
         "path": path, "disk": disk, "done": done,
-        "total": scan.total if scan.total is not None else sum(e["size"] for e in entries),
+        # Seconds since these were measured, or null if they're coming in now.
+        "age": None if result is None or source != result[0] else max(0, int(now - result[3])),
+        "total": total if total is not None else sum(e["size"] for e in entries),
         "parent": None if path == disk["mount"] else os.path.dirname(path),
         "entries": [{**e, "locked": why_not(e["path"], table)} for e in entries[:MAX_ENTRIES]],
         "more": {"count": len(rest), "size": sum(e["size"] for e in rest)},
     }
+
+
+def contents(db, scan, path):
+    """What's in a folder now, with the measured sizes of its folders, and the folders without one."""
+    entries, new = [], []
+    try:
+        device = os.stat(path).st_dev
+        items = list(os.scandir(path))
+    except OSError:
+        return entries, new  # no permission
+    for item in items:
+        try:
+            info = item.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        folder = stat.S_ISDIR(info.st_mode)
+        size, used = info.st_blocks * 512, int(info.st_mtime)
+        if folder:
+            known = size_in(db, scan, item.path)
+            if known is None:
+                if info.st_dev == device:
+                    new.append(item.path)
+                continue
+            size, used = known
+        entries.append({"path": item.path, "size": size, "used": used, "folder": folder})
+    return entries, new
+
+
+def forget(path, size):
+    """Takes something that was just deleted out of the results. size is what a file took up."""
+    with transaction() as db:
+        for id, top, large in db.execute("SELECT id, path, large FROM scans").fetchall():
+            top = os.fsdecode(top)
+            if inside(top, path):
+                drop_inside(db, id, path)  # nothing is left of what it measured
+                db.execute("DELETE FROM scans WHERE id=? AND finished IS NOT NULL", (id,))
+                continue
+            if not inside(path, top):
+                continue
+            if not large:
+                known = size_in(db, id, path)
+                gone = known[0] if known else size
+                resize(db, id, path, top, -gone)
+                for scan in running:
+                    if scan.id == id and known:
+                        scan.deleted.append((path, gone))
+            drop_inside(db, id, path)
 
 
 # --- Deleting ---
@@ -270,18 +487,35 @@ def delete(raw_paths, running=()):
             reason = "A session is running in it. Stop it first"
         if reason:
             raise Refused(f"Can't delete {os.path.basename(path) or path}. {reason}")
-    deleted, failed = [], []
+    deleted, broken = [], []
+    for path in paths:
+        try:
+            info = os.lstat(path)
+            size = 0 if stat.S_ISDIR(info.st_mode) else info.st_blocks * 512
+        except OSError:
+            size = 0
+        try:
+            remove(path)
+        except FileNotFoundError:
+            pass  # already gone
+        except OSError as e:
+            broken.append({"path": path, "error": e.strerror or str(e)})
+            remeasure(path)  # part of it may be gone
+            continue
+        deleted.append(path)
+        try:
+            forget(path, size)
+        except sqlite3.Error as e:
+            print(f"Couldn't update the measurements: {e!r}", file=sys.stderr, flush=True)
+    return {"deleted": deleted, "failed": broken}
+
+
+def remeasure(path):
     try:
-        for path in paths:
-            try:
-                remove(path)
-            except FileNotFoundError:
-                pass  # already gone
-            except OSError as e:
-                failed.append({"path": path, "error": e.strerror or str(e)})
-                continue
-            deleted.append(path)
-    finally:
-        with scans_lock:
-            scans.clear()
-    return {"deleted": deleted, "failed": failed}
+        if os.path.isdir(path) and not os.path.islink(path):
+            here = disk_id(mount_of(path)[1])
+            with lock:
+                if scan_over(path, False, here) is None:
+                    Scan(path, False, here)
+    except (OSError, sqlite3.Error) as e:
+        print(f"Couldn't measure {path!r} again: {e!r}", file=sys.stderr, flush=True)

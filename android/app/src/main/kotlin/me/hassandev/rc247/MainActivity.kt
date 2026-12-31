@@ -51,12 +51,16 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.refresh()
+        model.resumeStorage()
         updater.onShown()
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) updater.onHidden()
+        if (!isChangingConfigurations) {
+            model.pauseStorage()
+            updater.onHidden()
+        }
     }
 
     private fun openClaude(link: String?) {

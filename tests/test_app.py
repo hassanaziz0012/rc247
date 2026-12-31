@@ -3,8 +3,10 @@
     python3 -m unittest discover tests
 """
 
+import contextlib
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -60,6 +62,12 @@ cat "$FAKE_UNITS/$u/log"
 """,
     "claude": 'echo "$*" >>"$FAKE_UNITS/claude-calls"; exit "${FAKE_CLAUDE_EXIT:-0}"',
     "sleep": "exit 0",
+    # The real ones, but each waits while $FAKE_UNITS/hold exists, and leaves a line.
+    **{name: f"""echo "{name} ${{!#}}" >>"$FAKE_UNITS/scans"
+PATH="${{PATH#*:}}"
+while [[ -e "$FAKE_UNITS/hold" ]]; do sleep 0.05; done
+exec {name} "$@"
+""" for name in ("du", "find")},
 }
 
 
@@ -104,6 +112,11 @@ class AppTest(unittest.TestCase):
     def unit(self, name, field):
         return (self.root / "units" / f"rc247-{name}.service" / field).read_text()
 
+    def scans(self):
+        """The folders measured so far, in order."""
+        calls = self.root / "units/scans"
+        return [line.removeprefix("du ") for line in calls.read_text().splitlines()] if calls.exists() else []
+
     def start_agent(self):
         agent = subprocess.Popen([sys.executable, REPO / "agent/rc247_agent.py", "serve"], env=self.env,
                                  stdout=subprocess.PIPE, text=True)
@@ -112,6 +125,7 @@ class AppTest(unittest.TestCase):
         self.addCleanup(agent.terminate)
         self.assertIn("Listening", agent.stdout.readline())
         self.token = (self.home / ".config/rc247/app-token").read_text()
+        return agent
 
     def call(self, path, body=None, token=None):
         request = urllib.request.Request(
@@ -281,6 +295,105 @@ class AppTest(unittest.TestCase):
         (self.home / "link").symlink_to(self.root / "outside")
         for path in (self.home / "link", self.home / "nope", self.home / ".remote", f"{self.home}/../outside", "x"):
             self.assertEqual(self.usage(path)[0], 400, path)
+
+    def names(self, result):
+        return {Path(e["path"]).name: e["size"] >> 20 for e in result["entries"]}
+
+    def test_scan_goes_on_without_the_phone_and_is_kept(self):
+        self.fill("Videos/old/film.mkv", 5)
+        hold = self.root / "units/hold"
+        hold.touch()
+        agent = self.start_agent()
+        self.assertFalse(self.call(f"/v1/usage?path={self.home}")[1]["done"])
+        self.assertFalse(self.call(f"/v1/usage?path={self.home}/Videos")[1]["done"])  # waits for the same scan
+        time.sleep(12)  # longer than the 10 seconds after which it used to stop
+        hold.unlink()
+        time.sleep(1)
+        result = self.call(f"/v1/usage?path={self.home}")[1]
+        self.assertTrue(result["done"])
+        self.assertLess(result["age"], 10)
+        # Folders inside come from the same scan, also after a restart.
+        for restart in (False, True):
+            if restart:
+                agent.terminate()
+                agent.wait()
+                self.start_agent()
+            for path in (self.home, self.home / "Videos", self.home / "Videos/old"):
+                result = self.call(f"/v1/usage?path={path}")[1]
+                self.assertTrue(result["done"], path)
+                self.assertEqual(result["total"] >> 20, 5)
+        self.assertEqual(self.scans(), [str(self.home)])
+
+    def test_measuring_one_folder_again_updates_the_ones_around_it(self):
+        self.fill("Videos/old/film.mkv", 5)
+        self.fill("Videos/new/film.mkv", 2)
+        self.start_agent()
+        self.usage(self.home)
+        self.usage(self.home, "&large=1")
+        self.fill("Videos/old/second.mkv", 3)
+        hold = self.root / "units/hold"
+        hold.touch()
+        url = f"/v1/usage?path={self.home}/Videos/old"
+        old = self.call(url + "&fresh=1")[1]
+        self.assertEqual((old["done"], old["total"] >> 20), (False, 5))  # the old numbers stay up meanwhile
+        hold.unlink()
+        self.assertEqual(self.usage(self.home / "Videos/old")[1]["total"] >> 20, 8)
+        self.assertEqual(self.names(self.usage(self.home / "Videos")[1]), {"old": 8, "new": 2})
+        self.assertEqual(self.names(self.usage(self.home)[1])["Videos"], 10)
+        self.call(url + "&large=1&fresh=1")
+        self.usage(self.home / "Videos/old", "&large=1")
+        self.assertEqual(self.names(self.usage(self.home, "&large=1")[1]), {"film.mkv": 2, "second.mkv": 3})
+        self.assertEqual(len(self.usage(self.home, "&large=1")[1]["entries"]), 3)
+        self.assertEqual(len(self.scans()), 4)
+        # A folder made since then is measured by itself.
+        self.fill("Games/a/save.bin", 4)
+        result = self.usage(self.home)[1]
+        self.assertEqual((self.names(result)["Games"], result["total"] >> 20), (4, 14))
+        self.assertEqual(self.scans()[4:], [str(self.home / "Games")])
+
+    def test_old_results_are_measured_again(self):
+        self.fill("Videos/old/film.mkv", 5)
+        agent = self.start_agent()
+        self.usage(self.home)
+        agent.terminate()
+        agent.wait()
+        store = self.home / ".local/state/rc247/storage.db"
+        with contextlib.closing(sqlite3.connect(store)) as db, db:
+            db.execute("UPDATE scans SET started=started-90000, finished=finished-90000")
+        agent = self.start_agent()
+        result = self.call(f"/v1/usage?path={self.home}/Videos")[1]
+        self.assertEqual((result["done"], result["total"] >> 20), (False, 5))
+        self.assertGreater(result["age"], 86400)
+        self.assertLess(self.usage(self.home / "Videos")[1]["age"], 60)
+        self.assertEqual(self.scans(), [str(self.home)] * 2)  # all of it, not only the folder being looked at
+        # A damaged store is only lost measurements.
+        agent.terminate()
+        agent.wait()
+        store.write_bytes(b"nonsense" * 1000)
+        self.start_agent()
+        self.assertEqual(self.usage(self.home)[1]["total"] >> 20, 5)
+
+    def test_deleting_updates_the_results(self):
+        """Pretends to delete, by moving things away."""
+        for name, mb in (("Videos/old/film.mkv", 5), ("Videos/b.mkv", 2), ("Videos/c.mkv", 3)):
+            self.fill(name, mb)
+        out = subprocess.run([sys.executable, "-c", """
+import json, os, sys, time
+import machine
+home, away = sys.argv[1:]
+machine.remove = lambda path: os.rename(path, f"{away}/{os.path.basename(path)}")
+def usage(path, large=False):
+    while not (result := machine.usage(path, large))["done"]:
+        time.sleep(0.05)
+    return result["total"] >> 20
+before = usage(home), usage(home, True)
+machine.delete([f"{home}/Videos/old", f"{home}/Videos/b.mkv"])
+print(json.dumps([before, usage(home), usage(f"{home}/Videos"), usage(home, True)]))
+""", str(self.home), str(self.root / "outside")],
+                             env={**self.env, "PYTHONPATH": str(REPO / "agent")}, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [[10, 10], 3, 3, 3])
+        self.assertEqual(len(self.scans()), 2)
 
     def test_delete_refuses(self):
         """Runs with deleting replaced by a stand-in, so a mistake in the rules can't do any harm."""

@@ -74,7 +74,9 @@ only while that screen is open. Tap a disk to see what takes up space, as a map 
 - The agent (`agent/machine.py`) refuses to delete keys and passwords (`.ssh`, `.gnupg`, `.secrets` and
   similar), folders the computer needs, such as `.config` or `Documents` themselves, folders with a session
   running, and anything outside your home folder that isn't on an extra disk.
-- Measuring runs at the lowest priority, and stops when you leave the screen.
+- Measuring runs at the lowest priority, and goes on when you leave the app. One scan covers every folder
+  inside. The results are kept on the computer (`~/.local/state/rc247/storage.db`), and measured again when
+  they're over a day old or you tap the refresh button, which measures only the folder you're in.
 
 Every 6 hours the app looks at each paired computer that's on, and sends a notification if a disk has under
 10% or 20 GB left, whichever is less.

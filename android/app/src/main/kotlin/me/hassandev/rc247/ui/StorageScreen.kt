@@ -60,6 +60,7 @@ import me.hassandev.rc247.Storage
 import me.hassandev.rc247.UiState
 import me.hassandev.rc247.Usage
 import me.hassandev.rc247.formatAge
+import me.hassandev.rc247.formatMeasured
 import me.hassandev.rc247.formatSize
 
 /** What takes up space in a folder, as a map and a list. Tap a folder to look inside, tick things to delete them. */
@@ -107,7 +108,7 @@ fun StorageScreen(storage: Storage, state: UiState, model: MainViewModel, snackb
                     ) { BigButton("Try again", model::measureAgain, icon = R.drawable.ic_refresh) }
                     usage == null || (usage.entries.isEmpty() && !usage.done) -> Notice(
                         title = if (storage.large) "Looking for large files" else "Measuring folders",
-                        detail = "A few seconds on an SSD, or some minutes on a hard drive.",
+                        detail = "This can take some minutes. You can leave the app: your computer keeps going.",
                         modifier = Modifier.align(Alignment.Center),
                         icon = { LoadingIndicator(Modifier.size(96.dp)) },
                     )
@@ -162,13 +163,16 @@ private fun Contents(storage: Storage, usage: Usage, short: (String) -> String, 
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(formatSize(usage.total), Modifier.weight(1f), style = MaterialTheme.typography.displaySmallEmphasized)
                     Text(
-                        if (usage.done) "${formatSize(usage.disk.free)} free on this disk" else "Still measuring…",
+                        if (usage.done) "${formatSize(usage.disk.free)} free on this disk" else if (usage.age != null) "Measuring again…" else "Still measuring…",
                         Modifier.padding(bottom = 6.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (usage.disk.low) colors.error else colors.onSurfaceVariant,
                     )
                 }
                 if (!usage.done) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                if (usage.age != null) {
+                    Text(formatMeasured(usage.age), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
                 StorageMap(mapItems(usage, model), Modifier.fillMaxWidth().height(280.dp))
             }
         }
