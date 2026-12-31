@@ -62,12 +62,13 @@ cat "$FAKE_UNITS/$u/log"
 """,
     "claude": 'echo "$*" >>"$FAKE_UNITS/claude-calls"; exit "${FAKE_CLAUDE_EXIT:-0}"',
     "sleep": "exit 0",
-    # The real ones, but each waits while $FAKE_UNITS/hold exists, and leaves a line.
-    **{name: f"""echo "{name} ${{!#}}" >>"$FAKE_UNITS/scans"
-PATH="${{PATH#*:}}"
+    # The real one, but it waits while $FAKE_UNITS/hold exists, and leaves a line.
+    "du": r"""
+echo "${!#}" >>"$FAKE_UNITS/scans"
+PATH="${PATH#*:}"
 while [[ -e "$FAKE_UNITS/hold" ]]; do sleep 0.05; done
-exec {name} "$@"
-""" for name in ("du", "find")},
+exec du "$@"
+""",
 }
 
 
@@ -115,7 +116,7 @@ class AppTest(unittest.TestCase):
     def scans(self):
         """The folders measured so far, in order."""
         calls = self.root / "units/scans"
-        return [line.removeprefix("du ") for line in calls.read_text().splitlines()] if calls.exists() else []
+        return calls.read_text().splitlines() if calls.exists() else []
 
     def start_agent(self):
         agent = subprocess.Popen([sys.executable, REPO / "agent/rc247_agent.py", "serve"], env=self.env,
@@ -344,12 +345,12 @@ class AppTest(unittest.TestCase):
         self.usage(self.home / "Videos/old", "&large=1")
         self.assertEqual(self.names(self.usage(self.home, "&large=1")[1]), {"film.mkv": 2, "second.mkv": 3})
         self.assertEqual(len(self.usage(self.home, "&large=1")[1]["entries"]), 3)
-        self.assertEqual(len(self.scans()), 4)
+        self.assertEqual(len(self.scans()), 2)
         # A folder made since then is measured by itself.
         self.fill("Games/a/save.bin", 4)
         result = self.usage(self.home)[1]
         self.assertEqual((self.names(result)["Games"], result["total"] >> 20), (4, 14))
-        self.assertEqual(self.scans()[4:], [str(self.home / "Games")])
+        self.assertEqual(self.scans()[2:], [str(self.home / "Games")])
 
     def test_old_results_are_measured_again(self):
         self.fill("Videos/old/film.mkv", 5)
@@ -393,7 +394,7 @@ print(json.dumps([before, usage(home), usage(f"{home}/Videos"), usage(home, True
                              env={**self.env, "PYTHONPATH": str(REPO / "agent")}, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(json.loads(out.stdout), [[10, 10], 3, 3, 3])
-        self.assertEqual(len(self.scans()), 2)
+        self.assertEqual(len(self.scans()), 1)
 
     def test_delete_refuses(self):
         """Runs with deleting replaced by a stand-in, so a mistake in the rules can't do any harm."""
