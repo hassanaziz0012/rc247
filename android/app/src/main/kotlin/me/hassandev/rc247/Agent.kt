@@ -105,7 +105,7 @@ class Agent(private val computer: Computer) {
 
     suspend fun stats(): Stats = newer { parseStats(call("/v1/stats")) }
 
-    /** Ask again until it's done: the computer stops measuring when nobody asks. */
+    /** Answers with what's known so far. The computer goes on measuring by itself, and keeps the result. */
     suspend fun usage(path: String, large: Boolean, fresh: Boolean): Usage = newer {
         val flags = (if (large) "&large=1" else "") + if (fresh) "&fresh=1" else ""
         parseUsage(call("/v1/usage?path=${URLEncoder.encode(path, "UTF-8")}$flags"))

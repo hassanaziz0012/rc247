@@ -39,6 +39,7 @@ class MachineTest {
             ),
         )
         assertNull(usage.parent)
+        assertNull(usage.age) // an older agent
         assertEquals(listOf("It holds keys or passwords", null), usage.entries.map { it.locked })
         assertEquals("a b.iso", usage.entries[1].name)
         assertEquals(listOf(usage.entries[1]), Storage("/home/h", usage = usage, selected = setOf("/home/h/a b.iso", "/gone")).chosen)
@@ -54,6 +55,10 @@ class MachineTest {
         assertEquals(
             listOf("today", "yesterday", "5 days ago", "1 month ago", "2 years ago"),
             listOf(0, 1, 5, 31, 800).map { formatAge(0, it * day) },
+        )
+        assertEquals(
+            listOf("Measured just now", "Measured 5 min ago", "Measured 1 hour ago", "Measured 3 hours ago", "Measured yesterday"),
+            listOf(5, 300, 3700, 3 * 3600 + 5, day + 5).map { formatMeasured(it) },
         )
     }
 

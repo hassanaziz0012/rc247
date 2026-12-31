@@ -188,6 +188,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun changeStorage(change: (Storage) -> Storage) =
         _state.update { it.copy(storage = it.storage?.let(change)) }
 
+    /** Stops asking while the app is in the background, where Android cuts it off. The computer keeps measuring. */
+    fun pauseStorage() {
+        storageJob?.cancel()
+    }
+
+    /** Catches up with a measurement after coming back to the app. */
+    fun resumeStorage() {
+        val now = _state.value.storage ?: return
+        if (now.failure != null || now.usage?.done != true) measure(now.copy(failure = null))
+    }
+
     private fun measure(storage: Storage, fresh: Boolean = false) {
         val computer = _state.value.computer ?: return
         if (_state.value.storage?.deleting == true) return
@@ -244,7 +255,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Another computer may have been opened meanwhile.
             if (_state.value.computer != computer || _state.value.storage == null) return@launch
             changeStorage { it.copy(deleting = false) }
-            measure(Storage(storage.path, storage.large, storage.trail), fresh = true)
+            // The computer has already taken it out of its results.
+            measure(Storage(storage.path, storage.large, storage.trail))
             refresh()
         }
     }
